@@ -1192,10 +1192,6 @@
             <label for="sessionDurationInput">Session Length (Minutes)</label>
             <input id="sessionDurationInput" type="number" min="65" max="65" value="65" readonly required />
           </div>
-          <div class="field">
-            <label for="sessionNotesInput">Session Focus / Notes</label>
-            <input id="sessionNotesInput" type="text" placeholder="Warm-up, balance & coordination drills" />
-          </div>
         </div>
         <div class="row mt-3">
           <button id="startSessionBtn" type="submit" class="btn btn-primary btn-sm">Start / Continue Session (65m)</button>
@@ -1279,7 +1275,6 @@
         continuedFromCoach: reqObj.fromCoachId,
         sport: reqObj.sport || "Coaching Session",
         durationMinutes: totalMins,
-        notes: reqObj.notes || "",
         status: "active",
         sessionState: "started",
         startedAt: Number(reqObj.startedAt || nowMs),
@@ -1424,7 +1419,7 @@
               <strong>${escapeHtml(s.studentName || "Student")} ↔ ${escapeHtml(s.coachName || s.assignedCoach || s.username || "Coach")}</strong>
               <span class="pill-role ${isOpen ? "pill-active" : ""}">${escapeHtml(badgeText)}</span>
             </div>
-            <div class="muted mt-1">Sport: <strong>${escapeHtml(s.sport || "Session")}</strong> • Total: ${targetMins}m • Start: ${escapeHtml(startTimeStr)} • Status: ${escapeHtml(endTimeStr)}${s.continuedFromCoach ? ` • From: <code>${escapeHtml(s.continuedFromCoach)}</code>` : ""}${s.notes ? ` • ${escapeHtml(s.notes)}` : ""}</div>
+            <div class="muted mt-1">Sport: <strong>${escapeHtml(s.sport || "Session")}</strong> • Total: ${targetMins}m • Start: ${escapeHtml(startTimeStr)} • Status: ${escapeHtml(endTimeStr)}${s.continuedFromCoach ? ` • From: <code>${escapeHtml(s.continuedFromCoach)}</code>` : ""}</div>
           </div>
         `;
         if (isOpen) {
@@ -1444,7 +1439,6 @@
       const studentName = ($("sessionStudentSelect")?.value || "").trim();
       const assignedCoach = ($("sessionCoachSelect")?.value || "").trim().toLowerCase();
       const durationMinutes = SESSION_DURATION_MIN;
-      const notes = ($("sessionNotesInput")?.value || "").trim();
       if (!studentName || !assignedCoach || (!db && !initFirebase())) return;
 
       const [users, allSessions] = await Promise.all([
@@ -1465,7 +1459,6 @@
             sessionId: existingActiveForStudent.id,
             studentName,
             sport: sport || existingActiveForStudent.sport || "",
-            notes: notes || existingActiveForStudent.notes || "",
             durationMinutes: Number(existingActiveForStudent.durationMinutes || SESSION_DURATION_MIN),
             startedAt: Number(existingActiveForStudent.startedAt || Date.now()),
             fromCoachId: curCoachId,
@@ -1491,7 +1484,6 @@
         coachName: toCoachName,
         startedBy: uname,
         durationMinutes,
-        notes,
         status: "active",
         sessionState: "started",
         startedAt: startedAtTs,
@@ -1506,11 +1498,9 @@
         pickedUpAt: startedAtTs,
         outAt: null,
         droppedEarly: false,
-        notes,
         createdAt: startedAtTs
       });
       if (statusEl) statusEl.textContent = `Session started (65m): ${studentName} with ${toCoachName}.`;
-      if ($("sessionNotesInput")) $("sessionNotesInput").value = "";
       await loadSessions();
     });
 
@@ -3286,7 +3276,6 @@
         coachName: matched?.name || coachId,
         eventType,
         droppedEarly: eventType === "EARLY_DROP",
-        notes,
         createdAt: nowTs
       });
       if ($("pdStatusMsg")) $("pdStatusMsg").textContent = `Logged ${eventType} for ${studentName} at ${new Date(nowTs).toLocaleTimeString()}.`;
