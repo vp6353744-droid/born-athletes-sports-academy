@@ -814,17 +814,24 @@
 
   function renderUsersModule(bodyEl) {
     bodyEl.innerHTML = `
-      <h3>Coach &amp; User Accounts (<code>ba_users</code>)</h3>
-      <p class="muted mt-1">Create or update coach accounts (ID must start with <code>coach.</code>) so coaches can log in.</p>
+      <h3>Admin &amp; Coach Accounts (<code>ba_users</code>)</h3>
+      <p class="muted mt-1">Create or update <strong>Admin</strong> (<code>admin.</code>) or <strong>Coach</strong> (<code>coach.</code>) accounts so they can log in.</p>
       <form id="createCoachForm" class="mt-3">
         <div class="form-grid-2">
           <div class="field">
-            <label for="coachIdInput">Coach User ID</label>
-            <input id="coachIdInput" type="text" placeholder="coach.rahul" required />
+            <label for="userRoleSelect">Account Role</label>
+            <select id="userRoleSelect" required>
+              <option value="admin">Admin</option>
+              <option value="coach">Coach</option>
+            </select>
           </div>
           <div class="field">
-            <label for="coachNameInput">Coach Name</label>
-            <input id="coachNameInput" type="text" placeholder="Rahul Sharma" required />
+            <label for="coachIdInput" id="userIdLabel">Admin User ID</label>
+            <input id="coachIdInput" type="text" placeholder="admin.vishal" required />
+          </div>
+          <div class="field">
+            <label for="coachNameInput" id="userNameLabel">Full Name</label>
+            <input id="coachNameInput" type="text" placeholder="Vishal Parmar" required />
           </div>
           <div class="field">
             <label for="coachGenderSelect">Gender</label>
@@ -835,11 +842,11 @@
           </div>
           <div class="field">
             <label for="coachPassInput">Password</label>
-            <input id="coachPassInput" type="text" placeholder="coach123" required />
+            <input id="coachPassInput" type="text" placeholder="admin123" required />
           </div>
         </div>
         <div class="row mt-3">
-          <button id="saveCoachBtn" type="submit" class="btn btn-primary btn-sm">Save Coach Account</button>
+          <button id="saveCoachBtn" type="submit" class="btn btn-primary btn-sm">Save Admin Account</button>
           <button id="refreshUsersBtn" type="button" class="btn btn-outline btn-sm">Refresh List</button>
         </div>
         <p id="usersModuleStatus" class="status-text mt-2"></p>
@@ -847,22 +854,40 @@
       <div id="usersListContainer" class="user-list mt-4"><p class="muted">Loading users...</p></div>
     `;
 
+    const roleSelect = $("userRoleSelect");
+    if (roleSelect) {
+      roleSelect.addEventListener("change", () => {
+        const isAdminRole = roleSelect.value === "admin";
+        if ($("userIdLabel")) $("userIdLabel").textContent = isAdminRole ? "Admin User ID" : "Coach User ID";
+        if ($("coachIdInput")) $("coachIdInput").placeholder = isAdminRole ? "admin.vishal" : "coach.rahul";
+        if ($("coachNameInput")) $("coachNameInput").placeholder = isAdminRole ? "Vishal Parmar" : "Rahul Sharma";
+        if ($("coachPassInput")) $("coachPassInput").placeholder = isAdminRole ? "admin123" : "coach123";
+        if ($("saveCoachBtn")) $("saveCoachBtn").textContent = isAdminRole ? "Save Admin Account" : "Save Coach Account";
+      });
+    }
+
     const form = $("createCoachForm");
     if (form) {
       form.addEventListener("submit", async (e) => {
         e.preventDefault();
         const statusEl = $("usersModuleStatus");
+        const selectedRole = ($("userRoleSelect")?.value || "admin").trim().toLowerCase() === "admin" ? "admin" : "coach";
+        const prefix = `${selectedRole}.`;
         const rawId = ($("coachIdInput")?.value || "").trim().toLowerCase();
-        const coachName = ($("coachNameInput")?.value || "").trim();
+        const userName = ($("coachNameInput")?.value || "").trim();
         const gender = ($("coachGenderSelect")?.value || "Male").trim();
         const pass = ($("coachPassInput")?.value || "").trim();
 
-        const normalizedId = rawId.startsWith("coach.") ? rawId : `coach.${rawId.replace(/^coach\./, "")}`;
-        if (!/^coach\.[a-z0-9_.-]+$/i.test(normalizedId)) {
-          if (statusEl) statusEl.textContent = "Enter valid coach ID (e.g. coach.rahul).";
+        const strippedId = rawId.replace(/^(admin|coach)\./, "");
+        const normalizedId = `${prefix}${strippedId}`;
+        const idRegex = selectedRole === "admin" ? /^admin\.[a-z0-9_.-]+$/i : /^coach\.[a-z0-9_.-]+$/i;
+        if (!idRegex.test(normalizedId)) {
+          if (statusEl) statusEl.textContent = selectedRole === "admin"
+            ? "Enter valid admin ID (e.g. admin.vishal)."
+            : "Enter valid coach ID (e.g. coach.rahul).";
           return;
         }
-        if (!coachName || pass.length < 4) {
+        if (!userName || pass.length < 4) {
           if (statusEl) statusEl.textContent = "Name and password (min 4 chars) required.";
           return;
         }
@@ -871,24 +896,24 @@
           return;
         }
         try {
-          if (statusEl) statusEl.textContent = "Saving coach account...";
+          if (statusEl) statusEl.textContent = `Saving ${selectedRole} account...`;
           await db.collection("ba_users").doc(normalizedId).set({
             username: normalizedId,
-            name: coachName,
+            name: userName,
             gender,
             academyName: "Born Athletes Sports Academy For Special Needs Children",
-            role: "coach",
+            role: selectedRole,
             password: pass,
             active: true,
             updatedAt: Date.now()
           }, { merge: true });
-          if (statusEl) statusEl.textContent = `Saved ${normalizedId} (${coachName}).`;
+          if (statusEl) statusEl.textContent = `Saved ${selectedRole.toUpperCase()} account: ${normalizedId} (${userName}).`;
           if ($("coachIdInput")) $("coachIdInput").value = "";
           if ($("coachNameInput")) $("coachNameInput").value = "";
           if ($("coachPassInput")) $("coachPassInput").value = "";
           loadUsersList();
         } catch (_) {
-          if (statusEl) statusEl.textContent = "Error saving coach account.";
+          if (statusEl) statusEl.textContent = `Error saving ${selectedRole} account.`;
         }
       });
     }
