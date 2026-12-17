@@ -32,7 +32,8 @@
     { id: "adminLeave", label: "Leave Requests", emoji: "📝", color: "#be123c" },
     { id: "adminHistory", label: "History", emoji: "🗂️", color: "#334155" },
     { id: "adminLocation", label: "Location", emoji: "📍", color: "#059669" },
-    { id: "adminUsers", label: "Users & Roles", emoji: "👥", color: "#b45309" }
+    { id: "adminUsers", label: "Users & Roles", emoji: "👥", color: "#b45309" },
+    { id: "adminSettings", label: "Settings", emoji: "⚙️", color: "#1e293b" }
   ];
 
   const DEFAULT_COACH_ICONS = [
@@ -44,7 +45,8 @@
     { id: "coachEquipment", label: "Equipment", emoji: "🏀", color: "#ea580c" },
     { id: "coachEvents", label: "Schedule", emoji: "📅", color: "#4f46e5" },
     { id: "coachLeave", label: "Leave Request", emoji: "📝", color: "#be123c" },
-    { id: "coachHistory", label: "My History", emoji: "🗂️", color: "#334155" }
+    { id: "coachHistory", label: "My History", emoji: "🗂️", color: "#334155" },
+    { id: "coachSettings", label: "Settings", emoji: "⚙️", color: "#1e293b" }
   ];
 
   const PAGE_SLOTS_BY_SIZE = {
@@ -3579,7 +3581,278 @@
     await loadAdmins();
   }
 
-    if (role === "admin" && iconItem.id === "adminAddAdmin") {
+  async function renderSettingsModule(bodyEl, isCoachView) {
+    const uname = String(currentUser?.username || (isCoachView ? "coach" : "admin")).toLowerCase();
+    const roleStr = isCoachView ? "coach" : "admin";
+    const layout = getLayout(roleStr);
+
+    bodyEl.innerHTML = `
+      <div class="module-brand-strip"><img src="./logo.jpg" alt="Academy Logo" onerror="this.style.display='none'" /><span class="muted">Born Athletes • Settings</span></div>
+      <h3>${isCoachView ? "Coach Settings" : "Admin & Academy Settings"}</h3>
+      <p class="muted mt-1">Manage your account password, launcher preferences, alerts, and ${isCoachView ? "check-in rules" : "academy geofence &amp; check-in settings"} in one place.</p>
+
+      <div class="user-row-card mt-3" style="display:block;">
+        <h4>1. Set New Password (<code>ba_users</code>)</h4>
+        <p class="muted mt-1">Account ID: <code>${escapeHtml(uname)}</code></p>
+        <form id="setNewPasswordForm" class="mt-2">
+          <div class="form-grid-2">
+            ${uname !== "admin.bornathletes" ? `
+              <div class="field">
+                <label for="currentPasswordInput">Current Password</label>
+                <input id="currentPasswordInput" type="password" placeholder="Enter current password" required />
+              </div>
+            ` : ``}
+            <div class="field">
+              <label for="newPasswordInput">New Password</label>
+              <input id="newPasswordInput" type="password" placeholder="Minimum 4 characters" required />
+            </div>
+            <div class="field">
+              <label for="confirmNewPasswordInput">Confirm New Password</label>
+              <input id="confirmNewPasswordInput" type="password" placeholder="Re-enter new password" required />
+            </div>
+          </div>
+          <div class="row mt-3">
+            <button type="submit" class="btn btn-primary btn-sm">Update Password</button>
+          </div>
+          <p id="passwordChangeStatusMsg" class="status-text mt-2"></p>
+        </form>
+      </div>
+
+      <div class="user-row-card mt-3" style="display:block;">
+        <h4>2. App Launcher &amp; Icon Settings</h4>
+        <div class="form-grid-2 mt-2">
+          <div class="field">
+            <label for="settingsIconSizeSelect">Launcher Grid Density</label>
+            <select id="settingsIconSizeSelect">
+              <option value="compact" ${layout.iconSize === "compact" ? "selected" : ""}>Compact (12 slots)</option>
+              <option value="medium" ${layout.iconSize === "medium" ? "selected" : ""}>Medium (9 slots)</option>
+              <option value="large" ${layout.iconSize === "large" ? "selected" : ""}>Large (6 slots)</option>
+            </select>
+          </div>
+        </div>
+        <div class="row mt-3">
+          <button id="settingsToggleEditBtn" type="button" class="btn btn-outline btn-sm">${editMode[roleStr] ? "Exit Icon Edit Mode" : "Edit / Arrange Icons"}</button>
+          <button id="settingsResetLayoutBtn" type="button" class="btn btn-outline btn-sm">Reset Default Icons</button>
+          <button id="settingsOpenTrashBtn" type="button" class="btn btn-outline btn-sm">Trash Bin (${getTrash(roleStr).length})</button>
+        </div>
+        <p id="launcherSettingsStatusMsg" class="status-text mt-2"></p>
+      </div>
+
+      ${!isCoachView ? `
+        <div class="user-row-card mt-3" style="display:block;">
+          <h4>3. Academy Geofence &amp; Check-In Settings (<code>ba_config/academy</code>)</h4>
+          <div id="settingsFenceSummary" class="gps-summary mt-2"><p class="muted">Loading academy geofence config...</p></div>
+          <form id="settingsLocationForm" class="mt-2">
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="settingsCenterLatInput">Center Latitude</label>
+                <input id="settingsCenterLatInput" type="number" step="any" placeholder="23.022505" />
+              </div>
+              <div class="field">
+                <label for="settingsCenterLngInput">Center Longitude</label>
+                <input id="settingsCenterLngInput" type="number" step="any" placeholder="72.571362" />
+              </div>
+              <div class="field">
+                <label for="settingsRadiusInput">Geofence Radius (meters)</label>
+                <input id="settingsRadiusInput" type="number" min="10" max="5000" value="50" />
+              </div>
+            </div>
+            <label class="checkbox-row mt-3">
+              <input id="settingsCheckInLiveToggle" type="checkbox" checked />
+              <span>Enable Coach Check-In / Out</span>
+            </label>
+            <div class="row mt-3">
+              <button id="settingsUseGpsBtn" type="button" class="btn btn-outline btn-sm">Use My Current GPS</button>
+              <button type="submit" class="btn btn-primary btn-sm">Save Geofence Settings</button>
+            </div>
+            <p id="settingsLocationStatusMsg" class="status-text mt-2"></p>
+          </form>
+        </div>
+
+        <div class="user-row-card mt-3" style="display:block;">
+          <h4>4. Alerts &amp; Notification Settings</h4>
+          <p class="muted mt-1">Manage unread alert badge and review recent activity alerts.</p>
+          <div class="row mt-2">
+            <button id="settingsMarkAlertsReadBtn" type="button" class="btn btn-outline btn-sm">Mark All Alerts Read</button>
+            <button id="settingsOpenAlertsModuleBtn" type="button" class="btn btn-primary btn-sm">Open Alerts Feed</button>
+          </div>
+          <p id="settingsAlertsStatusMsg" class="status-text mt-2"></p>
+        </div>
+      ` : `
+        <div class="user-row-card mt-3" style="display:block;">
+          <h4>3. GPS Check-In Geofence Rules</h4>
+          <div id="coachSettingsFenceInfo" class="gps-summary mt-2"><p class="muted">Loading geofence rules...</p></div>
+          <div class="row mt-3">
+            <button id="coachSettingsOpenCheckInBtn" type="button" class="btn btn-primary btn-sm">Go to Check-In / Out</button>
+          </div>
+        </div>
+      `}
+    `;
+
+    const passMsgEl = $("passwordChangeStatusMsg");
+    $("setNewPasswordForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const curPass = ($("currentPasswordInput")?.value || "").trim();
+      const newPass = ($("newPasswordInput")?.value || "").trim();
+      const confPass = ($("confirmNewPasswordInput")?.value || "").trim();
+
+      if (newPass.length < 4) {
+        if (passMsgEl) passMsgEl.textContent = "New password must be at least 4 characters.";
+        return;
+      }
+      if (newPass !== confPass) {
+        if (passMsgEl) passMsgEl.textContent = "New password and confirm password do not match.";
+        return;
+      }
+      if (!db && !initFirebase()) {
+        if (passMsgEl) passMsgEl.textContent = "Firebase unavailable.";
+        return;
+      }
+
+      try {
+        if (uname !== "admin.bornathletes") {
+          const snap = await db.collection("ba_users").doc(uname).get();
+          const storedPass = snap.exists ? String(snap.data()?.password || "").trim() : String(currentUser?.password || "").trim();
+          if (storedPass && curPass !== storedPass) {
+            if (passMsgEl) passMsgEl.textContent = "Current password is incorrect.";
+            return;
+          }
+        }
+
+        await db.collection("ba_users").doc(uname).set({
+          password: newPass,
+          updatedAt: Date.now()
+        }, { merge: true });
+
+        if (currentUser) {
+          currentUser.password = newPass;
+        }
+        if (passMsgEl) passMsgEl.textContent = "New password updated successfully.";
+        if ($("currentPasswordInput")) $("currentPasswordInput").value = "";
+        if ($("newPasswordInput")) $("newPasswordInput").value = "";
+        if ($("confirmNewPasswordInput")) $("confirmNewPasswordInput").value = "";
+      } catch (_) {
+        if (passMsgEl) passMsgEl.textContent = "Could not update password.";
+      }
+    });
+
+    $("settingsIconSizeSelect")?.addEventListener("change", (ev) => {
+      const nextLayout = getLayout(roleStr);
+      nextLayout.iconSize = ev.target.value;
+      saveLayout(roleStr, nextLayout, -1);
+      currentPage[roleStr] = 0;
+      renderLauncher(roleStr);
+      if ($("launcherSettingsStatusMsg")) $("launcherSettingsStatusMsg").textContent = `Updated grid size to ${ev.target.value}.`;
+    });
+
+    $("settingsToggleEditBtn")?.addEventListener("click", () => {
+      editMode[roleStr] = !editMode[roleStr];
+      renderLauncher(roleStr);
+      showScreen(isCoachView ? "coachScreen" : "adminScreen");
+    });
+
+    $("settingsResetLayoutBtn")?.addEventListener("click", () => {
+      localStorage.removeItem(roleStr === "admin" ? STORAGE_ADMIN_LAYOUT_KEY : STORAGE_COACH_LAYOUT_KEY);
+      currentPage[roleStr] = 0;
+      renderLauncher(roleStr);
+      if ($("launcherSettingsStatusMsg")) $("launcherSettingsStatusMsg").textContent = "Reset launcher icons to default.";
+    });
+
+    $("settingsOpenTrashBtn")?.addEventListener("click", () => openTrashModal(roleStr));
+
+    if (!isCoachView) {
+      const locStatusEl = $("settingsLocationStatusMsg");
+      const cfg = await fetchAcademyConfig();
+      if (cfg) {
+        if ($("settingsCenterLatInput")) $("settingsCenterLatInput").value = cfg.centerLat ?? "";
+        if ($("settingsCenterLngInput")) $("settingsCenterLngInput").value = cfg.centerLng ?? "";
+        if ($("settingsRadiusInput")) $("settingsRadiusInput").value = cfg.radiusMeters ?? 50;
+        if ($("settingsCheckInLiveToggle")) $("settingsCheckInLiveToggle").checked = cfg.checkInLive !== false;
+        if ($("settingsFenceSummary")) {
+          const hasCoords = typeof cfg.centerLat === "number" && typeof cfg.centerLng === "number";
+          $("settingsFenceSummary").innerHTML = hasCoords
+            ? `<strong>Current Geofence:</strong> Lat <code>${cfg.centerLat}</code>, Lng <code>${cfg.centerLng}</code> • Radius: <strong>${cfg.radiusMeters || 50}m</strong> • Check-In: <strong>${cfg.checkInLive !== false ? "OPEN" : "PAUSED"}</strong>`
+            : `<strong>Geofence not configured yet.</strong>`;
+        }
+      }
+
+      $("settingsUseGpsBtn")?.addEventListener("click", async () => {
+        if (locStatusEl) locStatusEl.textContent = "Reading device GPS...";
+        try {
+          const pos = await getCurrentGpsPosition();
+          if ($("settingsCenterLatInput")) $("settingsCenterLatInput").value = pos.lat;
+          if ($("settingsCenterLngInput")) $("settingsCenterLngInput").value = pos.lng;
+          if (locStatusEl) locStatusEl.textContent = `Captured GPS (±${pos.accuracy}m). Click Save Geofence Settings.`;
+        } catch (err) {
+          if (locStatusEl) locStatusEl.textContent = err.message;
+        }
+      });
+
+      $("settingsLocationForm")?.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const latVal = parseFloat($("settingsCenterLatInput")?.value);
+        const lngVal = parseFloat($("settingsCenterLngInput")?.value);
+        const radVal = parseInt($("settingsRadiusInput")?.value || "50", 10);
+        const isLive = !!$("settingsCheckInLiveToggle")?.checked;
+
+        if (Number.isNaN(latVal) || Number.isNaN(lngVal)) {
+          if (locStatusEl) locStatusEl.textContent = "Enter valid latitude and longitude.";
+          return;
+        }
+        if (Number.isNaN(radVal) || radVal < 10) {
+          if (locStatusEl) locStatusEl.textContent = "Radius must be at least 10 meters.";
+          return;
+        }
+        if (!db && !initFirebase()) {
+          if (locStatusEl) locStatusEl.textContent = "Firebase unavailable.";
+          return;
+        }
+        try {
+          await db.collection("ba_config").doc("academy").set({
+            academyName: "Born Athletes Sports Academy For Special Needs Children",
+            centerLat: latVal,
+            centerLng: lngVal,
+            radiusMeters: radVal,
+            checkInLive: isLive,
+            updatedAt: Date.now()
+          }, { merge: true });
+          if (locStatusEl) locStatusEl.textContent = "Geofence settings saved.";
+        } catch (_) {
+          if (locStatusEl) locStatusEl.textContent = "Failed to save geofence settings.";
+        }
+      });
+
+      $("settingsMarkAlertsReadBtn")?.addEventListener("click", async () => {
+        setLastSeenAlertTs(Date.now());
+        await refreshAdminAlertBadge();
+        if ($("settingsAlertsStatusMsg")) $("settingsAlertsStatusMsg").textContent = "All alerts marked as read.";
+      });
+
+      $("settingsOpenAlertsModuleBtn")?.addEventListener("click", openAdminAlertsScreen);
+    } else {
+      const cfg = await fetchAcademyConfig();
+      if ($("coachSettingsFenceInfo")) {
+        if (cfg && typeof cfg.centerLat === "number" && typeof cfg.centerLng === "number") {
+          $("coachSettingsFenceInfo").innerHTML = `
+            <div>Academy Geofence: <code>${cfg.centerLat}, ${cfg.centerLng}</code></div>
+            <div class="muted mt-1">Allowed Radius: <strong>${cfg.radiusMeters || 50}m</strong> • Check-In Status: <strong>${cfg.checkInLive !== false ? "OPEN" : "CLOSED"}</strong></div>
+          `;
+        } else {
+          $("coachSettingsFenceInfo").innerHTML = `<span class="muted">Geofence not configured yet by Admin.</span>`;
+        }
+      }
+
+      $("coachSettingsOpenCheckInBtn")?.addEventListener("click", () => {
+        openFeaturePreview("coach", { id: "coachCheckIn", label: "Check-In / Out", emoji: "📍", color: "#0f766e" });
+      });
+    }
+  }
+
+    if (role === "admin" && iconItem.id === "adminSettings") {
+      renderSettingsModule(bodyEl, false);
+    } else if (role === "coach" && iconItem.id === "coachSettings") {
+      renderSettingsModule(bodyEl, true);
+    } else if (role === "admin" && iconItem.id === "adminAddAdmin") {
       renderAddAdminModule(bodyEl);
     } else if (role === "admin" && iconItem.id === "adminUsers") {
       renderUsersModule(bodyEl);
