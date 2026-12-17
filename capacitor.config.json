@@ -1,0 +1,11 @@
+{
+  "appId": "com.bornathletes.academy",
+  "appName": "Born Athletes",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

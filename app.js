@@ -1,0 +1,3924 @@
+(() => {
+  const APP_VERSION = "1.0.72";
+  const STORAGE_SESSION_KEY = "born_athletes_session_v72";
+
+
+  const STORAGE_ADMIN_LAYOUT_KEY = "born_athletes_admin_layout_v72";
+  const STORAGE_COACH_LAYOUT_KEY = "born_athletes_coach_layout_v72";
+  const STORAGE_ADMIN_TRASH_KEY = "born_athletes_admin_trash_v72";
+  const STORAGE_COACH_TRASH_KEY = "born_athletes_coach_trash_v72";
+  const STORAGE_ADMIN_ALERTS_SEEN_KEY = "born_athletes_admin_alerts_seen_v72";
+
+  const FIREBASE_CONFIG = {
+    apiKey: "AIzaSyAUwX-8HmcLP5Bk3mh9Y0o_rTf1wiuKHzg",
+    authDomain: "born-athletes-sports-aca-60109.firebaseapp.com",
+    projectId: "born-athletes-sports-aca-60109",
+    storageBucket: "born-athletes-sports-aca-60109.firebasestorage.app",
+    messagingSenderId: "636661290497",
+    appId: "1:636661290497:web:4d1e41e57f7b2d09cb1200"
+  };
+
+  const DEFAULT_ADMIN_ICONS = [
+    { id: "adminSessions", label: "Live Sessions", emoji: "⏱️", color: "#0f766e" },
+    { id: "adminAttendance", label: "Attendance", emoji: "✅", color: "#2563eb" },
+    { id: "adminCoachAddRemove", label: "Coach Add & Remove", emoji: "🏃", color: "#7c3aed" },
+    { id: "adminStudentList", label: "Student Add & Remove", emoji: "🎓", color: "#0284c7" },
+    { id: "adminStudentPickupDrop", label: "Pickup & Drop Log", emoji: "🕒", color: "#0891b2" },
+    { id: "adminCoachList", label: "Coaches", emoji: "📋", color: "#6d28d9" },
+    { id: "adminFees", label: "Fees & Dues", emoji: "💳", color: "#0d9488" },
+    { id: "adminEquipment", label: "Equipment", emoji: "🏀", color: "#ea580c" },
+    { id: "adminEvents", label: "Schedule & Camps", emoji: "📅", color: "#4f46e5" },
+    { id: "adminLeave", label: "Leave Requests", emoji: "📝", color: "#be123c" },
+    { id: "adminHistory", label: "History", emoji: "🗂️", color: "#334155" },
+    { id: "adminLocation", label: "Location", emoji: "📍", color: "#059669" },
+    { id: "adminUsers", label: "Users & Roles", emoji: "👥", color: "#b45309" }
+  ];
+
+  const DEFAULT_COACH_ICONS = [
+    { id: "coachCheckIn", label: "Check-In / Out", emoji: "📍", color: "#0f766e" },
+    { id: "coachSessions", label: "My Sessions", emoji: "⏱️", color: "#2563eb" },
+    { id: "coachStudents", label: "My Students", emoji: "🎓", color: "#7c3aed" },
+    { id: "coachStudentPickupDrop", label: "Pickup & Drop", emoji: "🕒", color: "#0891b2" },
+    { id: "coachHandover", label: "Handover", emoji: "🔄", color: "#d97706" },
+    { id: "coachEquipment", label: "Equipment", emoji: "🏀", color: "#ea580c" },
+    { id: "coachEvents", label: "Schedule", emoji: "📅", color: "#4f46e5" },
+    { id: "coachLeave", label: "Leave Request", emoji: "📝", color: "#be123c" },
+    { id: "coachHistory", label: "My History", emoji: "🗂️", color: "#334155" }
+  ];
+
+  const PAGE_SLOTS_BY_SIZE = {
+    compact: 12,
+    medium: 9,
+    large: 6
+  };
+
+  let db = null;
+  let currentUser = null;
+  let activeRoleView = null;
+  let editMode = { admin: false, coach: false };
+  let currentPage = { admin: 0, coach: 0 };
+  let editingTarget = null;
+  let trashRole = null;
+  let dragState = null;
+  let isRecordingAttendance = false;
+  let lastAttendanceSubmitAt = 0;
+  let recentAttendanceCache = [];
+
+  const $ = (id) => document.getElementById(id);
+
+      let currentActiveScreenId = "welcomeScreen";
+  let isHandlingPopState = false;
+
+  function resolveScreensMap() {
+    return {
+      welcomeScreen: $("welcomeScreen"),
+      loginScreen: $("loginScreen"),
+      adminScreen: $("adminScreen"),
+      coachScreen: $("coachScreen"),
+      featureScreen: $("featureScreen")
+    };
+  }
+
+  function applyScreenVisibility(screenId) {
+    currentActiveScreenId = screenId;
+    const map = resolveScreensMap();
+    Object.entries(map).forEach(([id, sec]) => {
+      if (!sec) return;
+      if (id === screenId) {
+        sec.classList.remove("hidden");
+        sec.style.display = "";
+      } else {
+        sec.classList.add("hidden");
+      }
+    });
+  }
+
+  function pushAppState(screenId, extra = {}) {
+    try {
+      const targetHash = "#" + screenId;
+      window.history.pushState({ baScreen: screenId, baApp: true, ...extra }, "", targetHash);
+    } catch (_) {
+      try { window.location.hash = "#" + screenId; } catch (_) {}
+    }
+  }
+
+  function ensureSiteStayGuard(screenId) {
+    try {
+      const targetHash = "#" + screenId;
+      window.history.replaceState({ baScreen: screenId, baApp: true, baAnchor: true }, "", targetHash);
+      window.history.pushState({ baScreen: screenId, baApp: true, baGuard: true }, "", targetHash);
+      window.history.pushState({ baScreen: screenId, baApp: true, baGuard2: true }, "", targetHash);
+    } catch (_) {
+      try { window.location.hash = "#" + screenId; } catch (_) {}
+    }
+  }
+
+  function showScreen(screenId) {
+    const prevScreen = currentActiveScreenId;
+    applyScreenVisibility(screenId);
+    if (!isHandlingPopState && prevScreen !== screenId) {
+      pushAppState(screenId);
+    }
+  }
+
+  function getRoleHomeScreen() {
+    if (!currentUser) return null;
+    return currentUser.role === "admin" ? "adminScreen" : "coachScreen";
+  }
+
+  function handleBrowserBackButton(eventState) {
+    isHandlingPopState = true;
+    try {
+      const homeScreen = getRoleHomeScreen();
+
+      if (currentActiveScreenId === "featureScreen") {
+        const dest = homeScreen || (activeRoleView === "coach" ? "coachScreen" : "adminScreen");
+        if (dest === "adminScreen" && currentUser?.role === "admin") {
+          try { renderLauncher("admin"); refreshAdminAlertBadge(); } catch (_) {}
+        } else if (dest === "coachScreen" && currentUser) {
+          try { renderLauncher("coach"); } catch (_) {}
+        }
+        applyScreenVisibility(dest);
+        ensureSiteStayGuard(dest);
+        return;
+      }
+
+      if (homeScreen) {
+        if (homeScreen === "adminScreen") {
+          try { renderLauncher("admin"); refreshAdminAlertBadge(); } catch (_) {}
+        } else {
+          try { renderLauncher("coach"); } catch (_) {}
+        }
+        applyScreenVisibility(homeScreen);
+        ensureSiteStayGuard(homeScreen);
+        return;
+      }
+
+      if (currentActiveScreenId === "loginScreen") {
+        applyScreenVisibility("welcomeScreen");
+        ensureSiteStayGuard("welcomeScreen");
+        return;
+      }
+
+      applyScreenVisibility("welcomeScreen");
+      ensureSiteStayGuard("welcomeScreen");
+    } finally {
+      isHandlingPopState = false;
+    }
+  }
+
+  ensureSiteStayGuard("welcomeScreen");
+
+  window.addEventListener("popstate", (ev) => {
+    handleBrowserBackButton(ev?.state || null);
+  });
+
+  window.addEventListener("hashchange", () => {
+    if (!isHandlingPopState) {
+      handleBrowserBackButton(window.history.state || null);
+    }
+  });
+
+  function initFirebase() {
+    try {
+      if (typeof firebase === "undefined" || !firebase || !Array.isArray(firebase.apps)) {
+        return false;
+      }
+      if (!firebase.apps.length) {
+        firebase.initializeApp(FIREBASE_CONFIG);
+      }
+      db = firebase.firestore();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function ensureDefaultAdmin() {
+    if (!db) return null;
+    const defaultAdmin = {
+      username: "admin.bornathletes",
+      name: "Born Athletes Admin",
+      academyName: "Born Athletes Sports Academy For Special Needs Children",
+      role: "admin",
+      password: "admin123",
+      active: true
+    };
+    try {
+      const adminRef = db.collection("ba_users").doc("admin.bornathletes");
+      const snap = await adminRef.get();
+      if (!snap.exists) {
+        await adminRef.set(defaultAdmin);
+        return defaultAdmin;
+      }
+      return { ...defaultAdmin, ...snap.data(), active: snap.data().active !== false };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function ensureDefaultConfig() {
+    if (!db) return;
+    try {
+      const cfgRef = db.collection("ba_config").doc("academy");
+      const cfgSnap = await cfgRef.get();
+      if (!cfgSnap.exists) {
+        await cfgRef.set({
+          academyName: "Born Athletes Sports Academy For Special Needs Children",
+          centerLat: null,
+          centerLng: null,
+          radiusMeters: 50,
+          checkInLive: false
+        });
+      }
+    } catch (_) {}
+  }
+
+  function getDefaultLayout(role) {
+    const items = (role === "admin" ? DEFAULT_ADMIN_ICONS : DEFAULT_COACH_ICONS).map((x) => ({ ...x }));
+    return {
+      iconSize: "medium",
+      pages: [items]
+    };
+  }
+
+  function pruneEmptyPages(layout, keepActivePage = -1) {
+    const cleaned = [];
+    layout.pages.forEach((p, idx) => {
+      const hasItems = Array.isArray(p) && p.length > 0;
+      if (hasItems || idx === 0 || idx === keepActivePage) {
+        cleaned.push(Array.isArray(p) ? p : []);
+      }
+    });
+    if (!cleaned.length) cleaned.push([]);
+    layout.pages = cleaned;
+    return layout;
+  }
+
+  function getLayout(role) {
+    const key = role === "admin" ? STORAGE_ADMIN_LAYOUT_KEY : STORAGE_COACH_LAYOUT_KEY;
+    try {
+      const parsed = JSON.parse(localStorage.getItem(key) || "null");
+      if (parsed && Array.isArray(parsed.pages) && parsed.pages.length) {
+        const layout = {
+          iconSize: ["compact", "medium", "large"].includes(parsed.iconSize) ? parsed.iconSize : "medium",
+          pages: parsed.pages.map((p) => (Array.isArray(p) ? p : []))
+        };
+        layout.pages = layout.pages.map((p) => p.filter((it) => it && it.id !== "adminAlerts"));
+        return pruneEmptyPages(layout);
+      }
+    } catch (_) {}
+    return getDefaultLayout(role);
+  }
+
+  function saveLayout(role, layout, keepActivePage = -1) {
+    pruneEmptyPages(layout, keepActivePage);
+    const key = role === "admin" ? STORAGE_ADMIN_LAYOUT_KEY : STORAGE_COACH_LAYOUT_KEY;
+    localStorage.setItem(key, JSON.stringify(layout));
+  }
+
+  function getTrash(role) {
+    const key = role === "admin" ? STORAGE_ADMIN_TRASH_KEY : STORAGE_COACH_TRASH_KEY;
+    try {
+      const parsed = JSON.parse(localStorage.getItem(key) || "[]");
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveTrash(role, list) {
+    const key = role === "admin" ? STORAGE_ADMIN_TRASH_KEY : STORAGE_COACH_TRASH_KEY;
+    localStorage.setItem(key, JSON.stringify(list));
+    updateTrashBadge(role);
+  }
+
+  function updateTrashBadge(role) {
+    const count = getTrash(role).length;
+    const el = role === "admin" ? $("adminTrashCount") : $("coachTrashCount");
+    if (el) el.textContent = String(count);
+  }
+
+  function openTrashModal(role) {
+    trashRole = role;
+    renderTrashList();
+    if ($("trashModal")) $("trashModal").classList.remove("hidden");
+  }
+
+  function closeTrashModal() {
+    trashRole = null;
+    if ($("trashModal")) $("trashModal").classList.add("hidden");
+  }
+
+  function renderTrashList() {
+    const listEl = $("trashList");
+    if (!listEl || !trashRole) return;
+    const trash = getTrash(trashRole);
+    listEl.innerHTML = "";
+
+    if (!trash.length) {
+      listEl.innerHTML = `<p class="muted">Trash Bin is empty.</p>`;
+      return;
+    }
+
+    trash.forEach((entry, idx) => {
+      const row = document.createElement("div");
+      row.className = "trash-item";
+
+      const info = document.createElement("div");
+      info.innerHTML = `<strong>Empty Page #${(entry.pageNumber || idx + 1)}</strong><div class="muted">Removed extra page</div>`;
+
+      const restoreBtn = document.createElement("button");
+      restoreBtn.type = "button";
+      restoreBtn.className = "btn btn-primary btn-sm";
+      restoreBtn.textContent = "Restore";
+      restoreBtn.addEventListener("click", () => restoreFromTrash(trashRole, idx));
+
+      row.appendChild(info);
+      row.appendChild(restoreBtn);
+      listEl.appendChild(row);
+    });
+  }
+
+  function restoreFromTrash(role, trashIdx) {
+    const trash = getTrash(role);
+    const entry = trash[trashIdx];
+    if (!entry) return;
+
+    const layout = getLayout(role);
+    layout.pages.push([]);
+    saveLayout(role, layout, layout.pages.length - 1);
+    currentPage[role] = layout.pages.length - 1;
+
+    trash.splice(trashIdx, 1);
+    saveTrash(role, trash);
+    renderLauncher(role);
+    renderTrashList();
+  }
+
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function calculateDistanceMeters(lat1, lng1, lat2, lng2) {
+    const toRad = (v) => (v * Math.PI) / 180;
+    const R = 6371000;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+      Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return Math.round(R * c);
+  }
+
+  function getCurrentGpsPosition() {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) {
+        reject(new Error("Geolocation is not supported on this device."));
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          resolve({
+            lat: Number(pos.coords.latitude.toFixed(6)),
+            lng: Number(pos.coords.longitude.toFixed(6)),
+            accuracy: Math.round(pos.coords.accuracy || 0)
+          });
+        },
+        (err) => reject(new Error(err?.message || "Unable to read GPS location.")),
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+      );
+    });
+  }
+
+  async function fetchAcademyConfig() {
+    if (!db && !initFirebase()) return null;
+    try {
+      const snap = await db.collection("ba_config").doc("academy").get();
+      return snap.exists ? snap.data() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function renderLocationModule(bodyEl) {
+    bodyEl.innerHTML = `
+      <h3>Academy Geofence Location (<code>ba_config/academy</code>)</h3>
+      <p class="muted mt-1">Set academy center GPS coordinates, allowed radius (meters), and live check-in status.</p>
+      <div id="currentConfigBox" class="gps-summary mt-3"><p class="muted">Loading academy location config...</p></div>
+      <form id="locationConfigForm" class="mt-3">
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="centerLatInput">Center Latitude</label>
+            <input id="centerLatInput" type="number" step="any" placeholder="23.022505" />
+          </div>
+          <div class="field">
+            <label for="centerLngInput">Center Longitude</label>
+            <input id="centerLngInput" type="number" step="any" placeholder="72.571362" />
+          </div>
+          <div class="field">
+            <label for="radiusMetersInput">Geofence Radius (meters)</label>
+            <input id="radiusMetersInput" type="number" min="10" max="5000" value="50" />
+          </div>
+        </div>
+        <label class="checkbox-row mt-3">
+          <input id="checkInLiveToggle" type="checkbox" checked />
+          <span>Enable Coach Check-In / Out</span>
+        </label>
+        <div class="row mt-3">
+          <button id="captureCurrentGpsBtn" type="button" class="btn btn-outline btn-sm">Use My Current GPS</button>
+          <button id="saveLocationBtn" type="submit" class="btn btn-primary btn-sm">Save Location</button>
+        </div>
+        <p id="locationModuleStatus" class="status-text mt-2"></p>
+      </form>
+    `;
+
+    const statusEl = $("locationModuleStatus");
+
+    (async () => {
+      const cfg = await fetchAcademyConfig();
+      const box = $("currentConfigBox");
+      if (cfg) {
+        if ($("centerLatInput")) $("centerLatInput").value = cfg.centerLat ?? "";
+        if ($("centerLngInput")) $("centerLngInput").value = cfg.centerLng ?? "";
+        if ($("radiusMetersInput")) $("radiusMetersInput").value = cfg.radiusMeters ?? 50;
+        if ($("checkInLiveToggle")) $("checkInLiveToggle").checked = cfg.checkInLive !== false;
+        if (box) {
+          const hasCoords = typeof cfg.centerLat === "number" && typeof cfg.centerLng === "number";
+          box.innerHTML = hasCoords
+            ? `<strong>Configured Geofence:</strong> Lat <code>${cfg.centerLat}</code>, Lng <code>${cfg.centerLng}</code> • Radius: <strong>${cfg.radiusMeters || 50}m</strong> • Status: <strong>${cfg.checkInLive !== false ? "LIVE" : "PAUSED"}</strong>`
+            : `<strong>Geofence not set yet.</strong> Tap <em>Use My Current GPS</em> or enter coordinates and save.`;
+        }
+      }
+    })();
+
+    if ($("captureCurrentGpsBtn")) {
+      $("captureCurrentGpsBtn").addEventListener("click", async () => {
+        if (statusEl) statusEl.textContent = "Reading device GPS...";
+        try {
+          const pos = await getCurrentGpsPosition();
+          if ($("centerLatInput")) $("centerLatInput").value = pos.lat;
+          if ($("centerLngInput")) $("centerLngInput").value = pos.lng;
+          if (statusEl) statusEl.textContent = `GPS captured (±${pos.accuracy}m). Tap Save Location to store.`;
+        } catch (err) {
+          if (statusEl) statusEl.textContent = err.message;
+        }
+      });
+    }
+
+    if ($("locationConfigForm")) {
+      $("locationConfigForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const latVal = parseFloat($("centerLatInput")?.value);
+        const lngVal = parseFloat($("centerLngInput")?.value);
+        const radVal = parseInt($("radiusMetersInput")?.value || "50", 10);
+        const isLive = !!$("checkInLiveToggle")?.checked;
+
+        if (Number.isNaN(latVal) || Number.isNaN(lngVal)) {
+          if (statusEl) statusEl.textContent = "Please enter valid latitude and longitude.";
+          return;
+        }
+        if (Number.isNaN(radVal) || radVal < 10) {
+          if (statusEl) statusEl.textContent = "Radius must be at least 10 meters.";
+          return;
+        }
+        if (!db && !initFirebase()) {
+          if (statusEl) statusEl.textContent = "Firebase unavailable.";
+          return;
+        }
+
+        try {
+          if (statusEl) statusEl.textContent = "Saving academy geofence...";
+          await db.collection("ba_config").doc("academy").set({
+            academyName: "Born Athletes Sports Academy For Special Needs Children",
+            centerLat: latVal,
+            centerLng: lngVal,
+            radiusMeters: radVal,
+            checkInLive: isLive,
+            updatedAt: Date.now()
+          }, { merge: true });
+          if (statusEl) statusEl.textContent = "Academy geofence saved.";
+          renderLocationModule(bodyEl);
+        } catch (_) {
+          if (statusEl) statusEl.textContent = "Failed to save location config.";
+        }
+      });
+    }
+  }
+
+  function dedupeAttendanceList(rows) {
+    const sorted = [...(rows || [])].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    const kept = [];
+    for (const r of sorted) {
+      const act = String(r.action || "").toLowerCase();
+      const ts = Number(r.timestamp || 0);
+      const isDuplicate = kept.some((existing) => {
+        const exAct = String(existing.action || "").toLowerCase();
+        const exTs = Number(existing.timestamp || 0);
+        return exAct === act && Math.abs(exTs - ts) <= 5000;
+      });
+      if (!isDuplicate) {
+        kept.push(r);
+      }
+    }
+    return kept;
+  }
+
+  function mergeAttendanceRows(remoteRows, cachedRows, username) {
+    const all = [...(remoteRows || []), ...(cachedRows || [])].filter(
+      (r) => String(r?.username || "").toLowerCase() === String(username || "").toLowerCase()
+    );
+    return dedupeAttendanceList(all);
+  }
+
+  async function fetchCoachAttendanceRows(username) {
+    if (!username) return [];
+    let remoteRows = [];
+    if (db || initFirebase()) {
+      try {
+        const snap = await db.collection("ba_attendance").get();
+        snap.forEach((d) => {
+          const data = d.data() || {};
+          if (String(data.username || "").toLowerCase() === String(username).toLowerCase()) {
+            remoteRows.push({ id: d.id, ...data });
+          }
+        });
+      } catch (_) {}
+    }
+    return mergeAttendanceRows(remoteRows, recentAttendanceCache, username);
+  }
+
+  function renderAttendanceRowsList(rows) {
+    const logEl = $("coachAttendanceLogs");
+    if (!logEl) return;
+    rows = dedupeAttendanceList(rows);
+
+    if (!rows.length) {
+      logEl.innerHTML = `<p class="muted">No check-in / out logs yet.</p>`;
+      return;
+    }
+
+    logEl.innerHTML = "";
+    rows.slice(0, 8).forEach((r) => {
+      const div = document.createElement("div");
+      div.className = "user-row-card";
+      const timeStr = r.timestamp ? new Date(r.timestamp).toLocaleString() : "";
+      div.innerHTML = `
+        <div>
+          <strong>${escapeHtml(String(r.action || "").toUpperCase())}</strong>
+          <div class="muted">${escapeHtml(timeStr)} • Distance: ${r.distanceMeters ?? "-"}m</div>
+        </div>
+        <span class="pill-role ${r.withinRadius ? "pill-active" : "pill-inactive"}">${r.withinRadius ? "IN ZONE" : "OUTSIDE"}</span>
+      `;
+      logEl.appendChild(div);
+    });
+  }
+
+  async function loadCoachAttendanceLogs() {
+    if (!currentUser) return;
+    const rows = await fetchCoachAttendanceRows(currentUser.username);
+    recentAttendanceCache = mergeAttendanceRows(rows, recentAttendanceCache, currentUser.username);
+    const dedupedCa = dedupeAttendanceList(rows);
+    const latestCa = dedupedCa[0] || null;
+    const isCheckedInCa = latestCa && String(latestCa.action || "").toLowerCase() === "check-in";
+    const inCountCa = dedupedCa.filter((r) => String(r.action || "").toLowerCase() === "check-in").length;
+    const outCountCa = dedupedCa.filter((r) => String(r.action || "").toLowerCase() === "check-out").length;
+    if ($("coachAttStatusBanner")) {
+      $("coachAttStatusBanner").innerHTML = `
+        <div class="stat-card"><div class="muted">Current Status</div><div class="stat-value">${isCheckedInCa ? "CHECKED IN" : "CHECKED OUT"}</div></div>
+        <div class="stat-card"><div class="muted">Check-Ins / Outs</div><div class="stat-value">${inCountCa} / ${outCountCa}</div></div>
+        <div class="stat-card"><div class="muted">Last Activity</div><div class="stat-value">${latestCa?.timestamp ? escapeHtml(new Date(Number(latestCa.timestamp)).toLocaleTimeString()) : "-"}</div></div>
+      `;
+    }
+    renderAttendanceRowsList(rows);
+  }
+
+  function renderCoachCheckInModule(bodyEl) {
+    bodyEl.innerHTML = `
+      <h3>GPS Check-In / Check-Out (<code>ba_attendance</code>)</h3>
+      <p class="muted mt-1">Verify your live GPS distance against the academy geofence and record Check-In or Check-Out.</p>
+      <div id="coachFenceInfo" class="gps-summary mt-3"><p class="muted">Checking geofence settings...</p></div>
+      <div class="row mt-3">
+        <button id="doCheckInBtn" type="button" class="btn btn-primary btn-sm">Check-In Now</button>
+        <button id="doCheckOutBtn" type="button" class="btn btn-outline btn-sm">Check-Out Now</button>
+        <button id="refreshCoachAttBtn" type="button" class="btn btn-outline btn-sm">Refresh Logs</button>
+      </div>
+      <p id="checkInStatusMsg" class="status-text mt-3"></p>
+      <div id="coachAttStatusBanner" class="stat-grid mt-3"></div>
+      <div class="row mt-4"><h3>Recent Activity</h3><span id="coachAttCountBadge" class="pill-role">0</span></div>
+      <div id="coachAttendanceLogs" class="user-list mt-2"><p class="muted">Loading logs...</p></div>
+    `;
+
+    const statusEl = $("checkInStatusMsg");
+    const checkInBtn = $("doCheckInBtn");
+    const checkOutBtn = $("doCheckOutBtn");
+
+    const setButtonsDisabled = (disabled) => {
+      if (checkInBtn) checkInBtn.disabled = disabled;
+      if (checkOutBtn) checkOutBtn.disabled = disabled;
+    };
+
+    (async () => {
+      const cfg = await fetchAcademyConfig();
+      const infoEl = $("coachFenceInfo");
+      if (!infoEl) return;
+      if (!cfg || typeof cfg.centerLat !== "number" || typeof cfg.centerLng !== "number") {
+        infoEl.innerHTML = `<strong>Academy GPS not configured yet.</strong> Ask Admin to set location in <em>Location</em>.`;
+        return;
+      }
+      infoEl.innerHTML = `
+        <div>Geofence Center: <code>${cfg.centerLat}, ${cfg.centerLng}</code></div>
+        <div class="muted mt-1">Allowed Radius: <strong>${cfg.radiusMeters || 50}m</strong> • Check-In Status: <strong>${cfg.checkInLive !== false ? "OPEN" : "CLOSED"}</strong></div>
+      `;
+    })();
+
+    const recordEvent = async (actionType) => {
+      const now = Date.now();
+      if (isRecordingAttendance) return;
+      if (now - lastAttendanceSubmitAt < 10000) {
+        if (statusEl) statusEl.textContent = "Please wait a few seconds before recording again.";
+        return;
+      }
+
+      isRecordingAttendance = true;
+      lastAttendanceSubmitAt = now;
+      setButtonsDisabled(true);
+
+      try {
+        const cfg = await fetchAcademyConfig();
+        if (!cfg || typeof cfg.centerLat !== "number" || typeof cfg.centerLng !== "number") {
+          if (statusEl) statusEl.textContent = "Academy geofence location is not configured yet.";
+          return;
+        }
+        if (actionType === "check-in" && cfg.checkInLive === false) {
+          if (statusEl) statusEl.textContent = "Check-In is currently closed by Admin.";
+          return;
+        }
+
+        const uname = String(currentUser?.username || "coach.unknown").toLowerCase();
+        const existingRows = await fetchCoachAttendanceRows(uname);
+        const latestRow = existingRows[0];
+        if (latestRow && latestRow.action === actionType) {
+          const label = actionType === "check-in" ? "already Checked In" : "already Checked Out";
+          if (statusEl) statusEl.textContent = `You are ${label}. Tap ${actionType === "check-in" ? "Check-Out Now" : "Check-In Now"} next.`;
+          return;
+        }
+
+        if (statusEl) statusEl.textContent = `Fetching GPS for ${actionType}...`;
+        const pos = await getCurrentGpsPosition();
+        const radius = Number(cfg.radiusMeters || 50);
+        const distanceMeters = calculateDistanceMeters(pos.lat, pos.lng, cfg.centerLat, cfg.centerLng);
+        const withinRadius = distanceMeters <= radius;
+
+        if (!withinRadius) {
+          if (statusEl) statusEl.textContent = `Outside geofence (${distanceMeters}m away; max ${radius}m). Move closer to academy.`;
+          return;
+        }
+
+        const entryTimestamp = Date.now();
+        const newEntry = {
+          id: `local_${entryTimestamp}_${actionType}`,
+          username: uname,
+          coachName: currentUser?.name || uname,
+          action: actionType,
+          lat: pos.lat,
+          lng: pos.lng,
+          accuracyMeters: pos.accuracy,
+          distanceMeters,
+          radiusMeters: radius,
+          withinRadius,
+          timestamp: entryTimestamp
+        };
+
+        recentAttendanceCache = mergeAttendanceRows([newEntry], recentAttendanceCache, uname);
+        renderAttendanceRowsList(recentAttendanceCache);
+
+        if (db || initFirebase()) {
+          try {
+            const { id: _localId, ...firestorePayload } = newEntry;
+            const docRef = await db.collection("ba_attendance").add(firestorePayload);
+            recentAttendanceCache = recentAttendanceCache.filter((item) => item.id !== newEntry.id);
+            const savedDoc = { ...firestorePayload, id: docRef.id };
+            recentAttendanceCache = mergeAttendanceRows([savedDoc], recentAttendanceCache, uname);
+          } catch (_) {}
+        }
+
+        if (statusEl) statusEl.textContent = `${actionType === "check-in" ? "Checked In" : "Checked Out"} successfully (${distanceMeters}m from center).`;
+        await loadCoachAttendanceLogs();
+    loadCoachAttendanceLogs();
+      } catch (err) {
+        if (statusEl) statusEl.textContent = err.message;
+      } finally {
+        isRecordingAttendance = false;
+        setButtonsDisabled(false);
+      }
+    };
+
+    if (checkInBtn) checkInBtn.addEventListener("click", () => recordEvent("check-in"));
+    if (checkOutBtn) checkOutBtn.addEventListener("click", () => recordEvent("check-out"));
+
+    if ($("refreshCoachAttBtn")) $("refreshCoachAttBtn").addEventListener("click", loadCoachAttendanceLogs);
+    loadCoachAttendanceLogs();
+  }
+
+  async function loadUsersList() {
+    const listEl = $("usersListContainer");
+    const statusEl = $("usersModuleStatus");
+    if (!listEl) return;
+    if (!db && !initFirebase()) {
+      if (statusEl) statusEl.textContent = "Firebase unavailable.";
+      return;
+    }
+    try {
+      const snap = await db.collection("ba_users").get();
+      const users = [];
+      snap.forEach((doc) => {
+        users.push({ id: doc.id, ...doc.data() });
+      });
+      users.sort((a, b) => String(a.username || a.id).localeCompare(String(b.username || b.id)));
+
+      if (!users.length) {
+        listEl.innerHTML = `<p class="muted">No users found in <code>ba_users</code>.</p>`;
+        return;
+      }
+
+      listEl.innerHTML = "";
+      users.forEach((u) => {
+        const uname = String(u.username || u.id).toLowerCase();
+        const isActive = u.active !== false;
+        const isDefaultAdmin = uname === "admin.bornathletes";
+
+        const card = document.createElement("div");
+        card.className = "user-row-card";
+
+        const left = document.createElement("div");
+        left.innerHTML = `
+          <div class="row">
+            <strong>${escapeHtml(u.name || uname)}</strong>
+            <span class="pill-role">${escapeHtml(String(u.role || "coach").toUpperCase())}</span>
+            <span class="pill-role ${isActive ? "pill-active" : "pill-inactive"}">${isActive ? "ACTIVE" : "INACTIVE"}</span>
+          </div>
+          <div class="muted mt-1">ID: <code>${escapeHtml(uname)}</code> • Pass: <code>${escapeHtml(u.password || "")}</code></div>
+        `;
+
+        const right = document.createElement("div");
+        right.className = "row";
+
+        const toggleBtn = document.createElement("button");
+        toggleBtn.type = "button";
+        toggleBtn.className = "btn btn-outline btn-sm";
+        toggleBtn.textContent = isActive ? "Disable" : "Enable";
+        toggleBtn.addEventListener("click", async () => {
+          try {
+            await db.collection("ba_users").doc(uname).set({ active: !isActive }, { merge: true });
+            if (statusEl) statusEl.textContent = `Updated ${uname} status.`;
+            loadUsersList();
+          } catch (_) {
+            if (statusEl) statusEl.textContent = "Failed to update status.";
+          }
+        });
+
+        right.appendChild(toggleBtn);
+
+        if (!isDefaultAdmin) {
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "btn btn-danger btn-sm";
+          delBtn.textContent = "Delete";
+          delBtn.addEventListener("click", async () => {
+            try {
+              await db.collection("ba_users").doc(uname).delete();
+              if (statusEl) statusEl.textContent = `Deleted ${uname}.`;
+              loadUsersList();
+            } catch (_) {
+              if (statusEl) statusEl.textContent = "Failed to delete user.";
+            }
+          });
+          right.appendChild(delBtn);
+        }
+
+        card.appendChild(left);
+        card.appendChild(right);
+        listEl.appendChild(card);
+      });
+    } catch (_) {
+      if (statusEl) statusEl.textContent = "Error loading ba_users.";
+    }
+  }
+
+  function renderUsersModule(bodyEl) {
+    bodyEl.innerHTML = `
+      <h3>Coach &amp; User Accounts (<code>ba_users</code>)</h3>
+      <p class="muted mt-1">Create or update coach accounts (ID must start with <code>coach.</code>) so coaches can log in.</p>
+      <form id="createCoachForm" class="mt-3">
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="coachIdInput">Coach User ID</label>
+            <input id="coachIdInput" type="text" placeholder="coach.rahul" required />
+          </div>
+          <div class="field">
+            <label for="coachNameInput">Coach Name</label>
+            <input id="coachNameInput" type="text" placeholder="Rahul Sharma" required />
+          </div>
+          <div class="field">
+            <label for="coachPassInput">Password</label>
+            <input id="coachPassInput" type="text" placeholder="coach123" required />
+          </div>
+        </div>
+        <div class="row mt-3">
+          <button id="saveCoachBtn" type="submit" class="btn btn-primary btn-sm">Save Coach Account</button>
+          <button id="refreshUsersBtn" type="button" class="btn btn-outline btn-sm">Refresh List</button>
+        </div>
+        <p id="usersModuleStatus" class="status-text mt-2"></p>
+      </form>
+      <div id="usersListContainer" class="user-list mt-4"><p class="muted">Loading users...</p></div>
+    `;
+
+    const form = $("createCoachForm");
+    if (form) {
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const statusEl = $("usersModuleStatus");
+        const rawId = ($("coachIdInput")?.value || "").trim().toLowerCase();
+        const coachName = ($("coachNameInput")?.value || "").trim();
+        const pass = ($("coachPassInput")?.value || "").trim();
+
+        const normalizedId = rawId.startsWith("coach.") ? rawId : `coach.${rawId.replace(/^coach\./, "")}`;
+        if (!/^coach\.[a-z0-9_.-]+$/i.test(normalizedId)) {
+          if (statusEl) statusEl.textContent = "Enter valid coach ID (e.g. coach.rahul).";
+          return;
+        }
+        if (!coachName || pass.length < 4) {
+          if (statusEl) statusEl.textContent = "Name and password (min 4 chars) required.";
+          return;
+        }
+        if (!db && !initFirebase()) {
+          if (statusEl) statusEl.textContent = "Firebase unavailable.";
+          return;
+        }
+        try {
+          if (statusEl) statusEl.textContent = "Saving coach account...";
+          await db.collection("ba_users").doc(normalizedId).set({
+            username: normalizedId,
+            name: coachName,
+            academyName: "Born Athletes Sports Academy For Special Needs Children",
+            role: "coach",
+            password: pass,
+            active: true,
+            updatedAt: Date.now()
+          }, { merge: true });
+          if (statusEl) statusEl.textContent = `Saved ${normalizedId} (${coachName}).`;
+          if ($("coachIdInput")) $("coachIdInput").value = "";
+          if ($("coachNameInput")) $("coachNameInput").value = "";
+          if ($("coachPassInput")) $("coachPassInput").value = "";
+          loadUsersList();
+        } catch (_) {
+          if (statusEl) statusEl.textContent = "Error saving coach account.";
+        }
+      });
+    }
+
+    if ($("refreshUsersBtn")) {
+      $("refreshUsersBtn").addEventListener("click", loadUsersList);
+    }
+
+    loadUsersList();
+  }
+
+
+  async function fetchCollectionSafe(colName) {
+    if (!db && !initFirebase()) return [];
+    try {
+      const snap = await db.collection(colName).get();
+      const rows = [];
+      snap.forEach((doc) => rows.push({ id: doc.id, ...doc.data() }));
+      return rows;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async function renderAdminAttendanceModule(bodyEl) {
+    bodyEl.innerHTML = `
+      <h3>All Coaches Attendance (<code>ba_attendance</code>)</h3>
+      <p class="muted mt-1">Live check-in, auto check-out, and same-day auto check-in logs across coaches.</p>
+      <div class="form-grid-2 mt-3">
+        <div class="field">
+          <label for="attCoachFilter">Filter by Coach</label>
+          <select id="attCoachFilter"><option value="">All Coaches</option></select>
+        </div>
+        <div class="field">
+          <label for="attActionFilter">Filter by Action</label>
+          <select id="attActionFilter">
+            <option value="">All Actions</option>
+            <option value="check-in">CHECK-IN</option>
+            <option value="check-out">CHECK-OUT</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="attFromDate">From Date</label>
+          <input id="attFromDate" type="date" />
+        </div>
+        <div class="field">
+          <label for="attToDate">To Date</label>
+          <input id="attToDate" type="date" />
+        </div>
+      </div>
+      <div class="row mt-3">
+        <button type="button" class="btn btn-outline btn-sm att-date-preset" data-preset="today">Today</button>
+        <button type="button" class="btn btn-outline btn-sm att-date-preset" data-preset="7d">Last 7 Days</button>
+        <button type="button" class="btn btn-outline btn-sm att-date-preset" data-preset="all">All Dates</button>
+      </div>
+      <div class="row mt-2">
+        <button id="refreshAdminAttBtn" type="button" class="btn btn-outline btn-sm">Refresh Logs</button>
+        <button id="resetAdminAttFiltersBtn" type="button" class="btn btn-outline btn-sm">Reset Filters</button>
+        <button id="exportAdminAttCsvBtn" type="button" class="btn btn-outline btn-sm">Export Attendance CSV</button>
+      </div>
+      <div id="adminAttSummaryGrid" class="stat-grid mt-3"></div>
+      <div id="adminAttSummaryGrid" class="stat-grid mt-3"></div>
+      <div id="adminAttList" class="user-list mt-3"><p class="muted">Loading attendance logs...</p></div>
+    `;
+
+    const coachSel = $("attCoachFilter");
+    const actSel = $("attActionFilter");
+    const listEl = $("adminAttList");
+
+    const loadAndRender = async () => {
+      const rows = await fetchCollectionSafe("ba_attendance");
+      rows.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+
+      if (coachSel) {
+        const prevVal = coachSel.value;
+        const coaches = Array.from(new Set(rows.map((r) => String(r.username || "").toLowerCase()).filter(Boolean))).sort();
+        coachSel.innerHTML = `<option value="">All Coaches</option>` + coaches.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+        if (coaches.includes(prevVal)) coachSel.value = prevVal;
+      }
+
+      const selectedCoach = coachSel?.value || "";
+      const selectedAction = actSel?.value || "";
+      const fromStr = $("attFromDate")?.value || "";
+      const toStr = $("attToDate")?.value || "";
+      const fromMs = fromStr ? new Date(`${fromStr}T00:00:00`).getTime() : 0;
+      const toMs = toStr ? new Date(`${toStr}T23:59:59.999`).getTime() : Number.MAX_SAFE_INTEGER;
+
+      const filtered = rows.filter((r) => {
+        const ts = Number(r.timestamp || 0);
+        const uMatch = !selectedCoach || String(r.username || "").toLowerCase() === selectedCoach;
+        const aMatch = !selectedAction || String(r.action || "").toLowerCase() === selectedAction;
+        const dMatch = ts >= fromMs && ts <= toMs;
+        return uMatch && aMatch && dMatch;
+      });
+
+      const checkInCount = filtered.filter((r) => String(r.action || "").toLowerCase() === "check-in").length;
+      const checkOutCount = filtered.filter((r) => String(r.action || "").toLowerCase() === "check-out").length;
+      if ($("adminAttSummaryGrid")) {
+        $("adminAttSummaryGrid").innerHTML = `
+          <div class="stat-card"><div class="muted">Filtered Logs</div><div class="stat-value">${filtered.length}</div></div>
+          <div class="stat-card"><div class="muted">Check-Ins</div><div class="stat-value">${checkInCount}</div></div>
+          <div class="stat-card"><div class="muted">Check-Outs</div><div class="stat-value">${checkOutCount}</div></div>
+        `;
+      }
+      const sumEl = $("adminAttSummaryGrid");
+      if (sumEl) {
+        sumEl.innerHTML = `
+          <div class="stat-card"><div class="muted">Total Logs</div><div class="stat-value">${filtered.length}</div></div>
+          <div class="stat-card"><div class="muted">Check-Ins</div><div class="stat-value">${checkInCount}</div></div>
+          <div class="stat-card"><div class="muted">Check-Outs</div><div class="stat-value">${checkOutCount}</div></div>
+          <div class="stat-card"><div class="muted">In Geofence</div><div class="stat-value">${filtered.filter((r) => !!r.withinRadius).length}</div></div>
+        `;
+      }
+
+      if ($("exportAdminAttCsvBtn")) {
+        $("exportAdminAttCsvBtn").onclick = () => {
+          const csvRows = filtered.map((r) => [
+            r.coachName || r.username || "",
+            r.username || "",
+            String(r.action || "").toUpperCase(),
+            r.distanceMeters ?? "",
+            r.withinRadius ? "IN_ZONE" : "OUTSIDE",
+            r.timestamp ? new Date(r.timestamp).toISOString() : ""
+          ]);
+          downloadCsvFile("born_athletes_attendance.csv", ["CoachName", "Username", "Action", "DistanceMeters", "ZoneStatus", "TimestampISO"], csvRows);
+        };
+      }
+
+      if ($("filteredStudentsBadge")) $("filteredStudentsBadge").textContent = `${filteredRows.length} shown`;
+      if (!listEl) return;
+      if (!filtered.length) {
+        listEl.innerHTML = `<p class="muted">No attendance logs match this filter.</p>`;
+        return;
+      }
+
+      listEl.innerHTML = "";
+      filtered.slice(0, 30).forEach((r) => {
+        const card = document.createElement("div");
+        card.className = "user-row-card";
+        const timeStr = r.timestamp ? new Date(r.timestamp).toLocaleString() : "";
+        const isAuto = !!(r.autoCheckout || r.autoCheckIn);
+        card.innerHTML = `
+          <div>
+            <strong>${escapeHtml(r.coachName || r.username || "Coach")}</strong> • <strong>${escapeHtml(String(r.action || "").toUpperCase())}</strong>
+            <div class="muted">${escapeHtml(r.username || "")} • ${escapeHtml(timeStr)} • Dist: ${r.distanceMeters ?? "-"}m</div>
+          </div>
+          <span class="pill-role ${r.withinRadius ? "pill-active" : "pill-inactive"}">${r.withinRadius ? "IN ZONE" : "OUTSIDE"}</span>
+        `;
+        listEl.appendChild(card);
+      });
+
+      const noteSel = $("noteStudentSelect");
+      if (noteSel) {
+        const prev = noteSel.value;
+        noteSel.innerHTML = `<option value="">Select student...</option>` + rows
+          .map((s) => `<option value="${escapeHtml(s.name || s.id)}">${escapeHtml(s.name || s.id)}</option>`)
+          .join("");
+        if (rows.some((s) => (s.name || s.id) === prev)) noteSel.value = prev;
+      }
+    };
+
+    if (isCoachView && $("coachStudentNoteForm")) {
+      $("coachStudentNoteForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const studentName = ($("noteStudentSelect")?.value || "").trim();
+        const noteText = ($("studentProgressInput")?.value || "").trim();
+        if (!studentName || !noteText) return;
+        if (!db && !initFirebase()) {
+          if (statusEl) statusEl.textContent = "Firebase unavailable.";
+          return;
+        }
+        try {
+          const uname = String(currentUser?.username || "coach.unknown").toLowerCase();
+          await db.collection("ba_session_notes").add({
+            studentName,
+            note: noteText,
+            username: uname,
+            coachName: currentUser?.name || uname,
+            createdAt: Date.now()
+          });
+          if (statusEl) statusEl.textContent = `Saved progress note for ${studentName}.`;
+          if ($("studentProgressInput")) $("studentProgressInput").value = "";
+          await loadProgressNotes();
+        } catch (_) {
+          if (statusEl) statusEl.textContent = "Could not save progress note.";
+        }
+      });
+    }
+
+    if (coachSel) coachSel.addEventListener("change", loadAndRender);
+    if (actSel) actSel.addEventListener("change", loadAndRender);
+    if ($("attFromDate")) $("attFromDate").addEventListener("change", loadAndRender);
+    if ($("attToDate")) $("attToDate").addEventListener("change", loadAndRender);
+    bodyEl.querySelectorAll(".att-date-preset").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const p = btn.getAttribute("data-preset");
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, "0");
+        const fmt = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+        if (p === "today") {
+          const t = fmt(now);
+          if ($("attFromDate")) $("attFromDate").value = t;
+          if ($("attToDate")) $("attToDate").value = t;
+        } else if (p === "7d") {
+          const past = new Date(now.getTime() - 6 * 86400000);
+          if ($("attFromDate")) $("attFromDate").value = fmt(past);
+          if ($("attToDate")) $("attToDate").value = fmt(now);
+        } else {
+          if ($("attFromDate")) $("attFromDate").value = "";
+          if ($("attToDate")) $("attToDate").value = "";
+        }
+        loadAndRender();
+      });
+    });
+    if ($("refreshAdminAttBtn")) $("refreshAdminAttBtn").addEventListener("click", loadAndRender);
+    if ($("resetAdminAttFiltersBtn")) {
+      $("resetAdminAttFiltersBtn").addEventListener("click", () => {
+        if (coachSel) coachSel.value = "";
+        if (actSel) actSel.value = "";
+        if ($("attFromDate")) $("attFromDate").value = "";
+        if ($("attToDate")) $("attToDate").value = "";
+        loadAndRender();
+      });
+    }
+
+    await loadAndRender();
+  }
+
+  async function renderSessionsModule(bodyEl, isCoachView) {
+    const uname = String(currentUser?.username || "admin").toLowerCase();
+    const SESSION_DURATION_MIN = 65;
+    const SESSION_TOTAL_MS = SESSION_DURATION_MIN * 60 * 1000;
+    const POST_SESSION_BUFFER_MS = 10 * 60 * 1000;
+    const HANDOVER_REQ_COL = "ba_session_handover_requests";
+
+    const getRemainingMs = (sessObj, nowMs = Date.now()) => {
+      const startedAt = Number(sessObj?.startedAt || nowMs);
+      const totalMs = Number(sessObj?.durationMinutes || SESSION_DURATION_MIN) * 60 * 1000;
+      return Math.max(0, totalMs - Math.max(0, nowMs - startedAt));
+    };
+
+    const formatRemaining = (ms) => {
+      const totalSec = Math.max(0, Math.floor(ms / 1000));
+      const mins = Math.floor(totalSec / 60);
+      const secs = totalSec % 60;
+      return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+    };
+
+    // After 65-minute session completes/ends/transfers, keep 10-minute buffer before marking coach Free
+    const isCoachFreeAfter10mBuffer = (coachId, allSessions, nowMs = Date.now()) => {
+      const cid = String(coachId || "").trim().toLowerCase();
+      if (!cid) return true;
+      for (const s of allSessions) {
+        const sCoach = String(s.assignedCoach || s.username || "").trim().toLowerCase();
+        if (sCoach !== cid) continue;
+        const startedAt = Number(s.startedAt || 0);
+        const totalMs = Number(s.durationMinutes || SESSION_DURATION_MIN) * 60 * 1000;
+        const plannedEndAt = startedAt + totalMs;
+
+        if (s.status === "active") {
+          if (nowMs < plannedEndAt + POST_SESSION_BUFFER_MS) {
+            return false;
+          }
+        } else if (s.status === "completed" || s.status === "transferred") {
+          const baseTime = Math.max(plannedEndAt, Number(s.endedAt || s.transferredAt || plannedEndAt));
+          if (nowMs < baseTime + POST_SESSION_BUFFER_MS) {
+            return false;
+          }
+        }
+      }
+      return true;
+    };
+
+    const getBufferRemainingMs = (coachId, allSessions, nowMs = Date.now()) => {
+      const cid = String(coachId || "").trim().toLowerCase();
+      let maxWaitMs = 0;
+      for (const s of allSessions) {
+        const sCoach = String(s.assignedCoach || s.username || "").trim().toLowerCase();
+        if (sCoach !== cid) continue;
+        const startedAt = Number(s.startedAt || 0);
+        const totalMs = Number(s.durationMinutes || SESSION_DURATION_MIN) * 60 * 1000;
+        const plannedEndAt = startedAt + totalMs;
+        const baseTime = (s.status === "active")
+          ? plannedEndAt
+          : Math.max(plannedEndAt, Number(s.endedAt || s.transferredAt || plannedEndAt));
+        const freeAt = baseTime + POST_SESSION_BUFFER_MS;
+        if (nowMs < freeAt) {
+          maxWaitMs = Math.max(maxWaitMs, freeAt - nowMs);
+        }
+      }
+      return maxWaitMs;
+    };
+
+    bodyEl.innerHTML = `
+      <div class="module-brand-strip"><img src="./logo.jpg" alt="Academy Logo" onerror="this.style.display='none'" /><span class="muted">Born Athletes • 1-on-1 Coaching Sessions (65 min)</span></div>
+      <h3>Coaching Sessions — 1 Student &amp; 1 Coach (<code>ba_sessions</code>)</h3>
+      <p class="muted mt-1">Assign <strong>1 Student</strong> and <strong>1 Coach</strong> for a <strong>65-minute</strong> session, continue active student sessions across coaches, and hold Free Coach status for <strong>10 minutes</strong> after 65m.</p>
+      <div id="incomingContinueRequestsBox" class="user-list mt-3"></div>
+      <form id="sessionForm" class="mt-3">
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="sessionStudentSelect">Assigned Student (1 Student)</label>
+            <select id="sessionStudentSelect" required><option value="">Select student...</option></select>
+          </div>
+          <div class="field">
+            <label for="sessionCoachSelect">Assigned Coach (1 Coach)</label>
+            <select id="sessionCoachSelect" required><option value="">Select coach...</option></select>
+          </div>
+          <div class="field">
+            <label for="sessionDurationInput">Session Length (Minutes)</label>
+            <input id="sessionDurationInput" type="number" min="65" max="65" value="65" readonly required />
+          </div>
+          <div class="field">
+            <label for="sessionNotesInput">Session Focus / Notes</label>
+            <input id="sessionNotesInput" type="text" placeholder="Warm-up, balance & coordination drills" />
+          </div>
+        </div>
+        <div class="row mt-3">
+          <button id="startSessionBtn" type="submit" class="btn btn-primary btn-sm">Start / Continue Session (65m)</button>
+          <button id="stopLatestActiveSessionBtn" type="button" class="btn btn-danger btn-sm">End Session</button>
+          <button id="refreshSessionsBtn" type="button" class="btn btn-outline btn-sm">Refresh</button>
+        </div>
+        <p id="sessionStatusMsg" class="status-text mt-2"></p>
+      </form>
+      <div id="sessionCountsGrid" class="stat-grid mt-3"></div>
+      <div id="freeCoachesPanel" class="user-list mt-3"><p class="muted">Checking coach availability (10m post-session buffer)...</p></div>
+      <div id="sessionsListEl" class="user-list mt-3"><p class="muted">Loading sessions...</p></div>
+    `;
+
+    const statusEl = $("sessionStatusMsg");
+    const listEl = $("sessionsListEl");
+    const reqBoxEl = $("incomingContinueRequestsBox");
+    const freePanelEl = $("freeCoachesPanel");
+
+    const populateAssignmentDropdowns = async () => {
+      const [students, users] = await Promise.all([
+        fetchCollectionSafe("ba_students"),
+        fetchCollectionSafe("ba_users")
+      ]);
+      const stSel = $("sessionStudentSelect");
+      if (stSel) {
+        stSel.innerHTML = `<option value="">Select student...</option>` + students
+          .map((st) => `<option value="${escapeHtml(st.name || st.id)}">${escapeHtml(st.name || st.id)}</option>`)
+          .join("");
+      }
+      const coSel = $("sessionCoachSelect");
+      if (coSel) {
+        const coaches = users.filter((u) => String(u.role || "").toLowerCase() === "coach");
+        const opts = [];
+        if (isCoachView) opts.push({ id: uname, label: `${currentUser?.name || uname} (${uname})` });
+        coaches.forEach((c) => {
+          const cid = String(c.username || c.id || "").toLowerCase();
+          if (cid && !opts.some((o) => o.id === cid)) opts.push({ id: cid, label: `${c.name || cid} (${cid})` });
+        });
+        coSel.innerHTML = `<option value="">Select coach...</option>` + opts
+          .map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.label)}</option>`)
+          .join("");
+        if (isCoachView && opts.length) coSel.value = opts[0].id;
+      }
+    };
+
+    const endSessionById = async (sessObj) => {
+      if (!sessObj?.id || (!db && !initFirebase())) return;
+      const endedAtTs = Date.now();
+      await db.collection("ba_sessions").doc(sessObj.id).set({
+        status: "completed",
+        sessionState: "ended",
+        endedAt: endedAtTs
+      }, { merge: true });
+      if (statusEl) {
+        statusEl.textContent = `Session ended: ${sessObj.studentName || "Student"} with ${sessObj.coachName || sessObj.username || "Coach"}. 10m buffer active before Free Coach status.`;
+      }
+      await loadSessions();
+    };
+
+    const acceptContinueRequest = async (reqObj) => {
+      if (!reqObj || (!db && !initFirebase())) return;
+      const nowMs = Date.now();
+      const totalMins = Number(reqObj.durationMinutes || SESSION_DURATION_MIN);
+
+      if (reqObj.sessionId) {
+        await db.collection("ba_sessions").doc(reqObj.sessionId).set({
+          status: "transferred",
+          sessionState: "transferred",
+          transferredAt: nowMs,
+          transferredToCoach: reqObj.toCoachId
+        }, { merge: true });
+      }
+
+      // Preserve original startedAt and 65-minute total so remaining time continues directly for the new coach
+      await db.collection("ba_sessions").add({
+        studentName: reqObj.studentName,
+        assignedCoach: reqObj.toCoachId,
+        username: reqObj.toCoachId,
+        coachName: reqObj.toCoachName || reqObj.toCoachId,
+        startedBy: reqObj.fromCoachId,
+        continuedFromCoach: reqObj.fromCoachId,
+        sport: reqObj.sport || "Coaching Session",
+        durationMinutes: totalMins,
+        notes: reqObj.notes || "",
+        status: "active",
+        sessionState: "started",
+        startedAt: Number(reqObj.startedAt || nowMs),
+        endedAt: null
+      });
+
+      await db.collection(HANDOVER_REQ_COL).doc(reqObj.id).set({
+        status: "accepted",
+        acceptedAt: nowMs
+      }, { merge: true });
+
+      if (statusEl) {
+        statusEl.textContent = `Continued ${reqObj.studentName} to ${reqObj.toCoachName || reqObj.toCoachId} with remaining 65m session time.`;
+      }
+      await loadSessions();
+    };
+
+    const renderIncomingContinueRequests = async () => {
+      if (!reqBoxEl) return;
+      const allReqs = await fetchCollectionSafe(HANDOVER_REQ_COL);
+      const pending = allReqs.filter((r) => {
+        if (r.status !== "pending") return false;
+        if (!isCoachView) return true;
+        return String(r.fromCoachId || "").toLowerCase() === uname;
+      });
+
+      if (!pending.length) {
+        reqBoxEl.innerHTML = "";
+        return;
+      }
+
+      const nowMs = Date.now();
+      reqBoxEl.innerHTML = "";
+      pending.forEach((r) => {
+        const remText = formatRemaining(getRemainingMs(r, nowMs));
+        const card = document.createElement("div");
+        card.className = "user-row-card";
+        card.innerHTML = `
+          <div>
+            <div class="row">
+              <strong>Continue Request: ${escapeHtml(r.studentName || "Student")}</strong>
+              <span class="pill-role pill-active">REM ${escapeHtml(remText)} / 65m</span>
+            </div>
+            <div class="muted mt-1">From <code>${escapeHtml(r.fromCoachId || "")}</code> → New Coach <strong>${escapeHtml(r.toCoachName || r.toCoachId || "")}</strong></div>
+          </div>
+        `;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-primary btn-sm";
+        btn.textContent = "Continue";
+        btn.addEventListener("click", () => acceptContinueRequest(r));
+        card.appendChild(btn);
+        reqBoxEl.appendChild(card);
+      });
+    };
+
+    const renderFreeCoachesAvailability = async (allSessions) => {
+      if (!freePanelEl) return;
+      const users = await fetchCollectionSafe("ba_users");
+      const coaches = users.filter((u) => String(u.role || "").toLowerCase() === "coach");
+      const nowMs = Date.now();
+
+      if (!coaches.length) {
+        freePanelEl.innerHTML = `<p class="muted">No coaches found.</p>`;
+        return;
+      }
+
+      const freeList = [];
+      const waiting10mList = [];
+      coaches.forEach((c) => {
+        const cid = String(c.username || c.id || "").toLowerCase();
+        const label = c.name || cid;
+        if (isCoachFreeAfter10mBuffer(cid, allSessions, nowMs)) {
+          freeList.push(`${label} (${cid})`);
+        } else {
+          const waitMs = getBufferRemainingMs(cid, allSessions, nowMs);
+          waiting10mList.push(`${label} (${cid}) — ${formatRemaining(waitMs)} until Free`);
+        }
+      });
+
+      freePanelEl.innerHTML = `
+        <div class="user-row-card">
+          <div>
+            <strong>Free Coaches (Eligible only after 65m + 10m buffer)</strong>
+            <div class="muted mt-1"><strong>Free Now:</strong> ${freeList.length ? escapeHtml(freeList.join(", ")) : "None right now"}</div>
+            <div class="muted mt-1"><strong>In Session / 10m Hold:</strong> ${waiting10mList.length ? escapeHtml(waiting10mList.join(" • ")) : "None"}</div>
+          </div>
+        </div>
+      `;
+    };
+
+    const loadSessions = async () => {
+      const all = await fetchCollectionSafe("ba_sessions");
+      const nowMs = Date.now();
+      const scoped = isCoachView
+        ? all.filter((s) => String(s.assignedCoach || s.username || "").toLowerCase() === uname)
+        : all;
+      const startedCount = scoped.filter((s) => s.status === "active").length;
+      const endedCount = scoped.filter((s) => s.status === "completed" || s.status === "transferred").length;
+
+      if ($("sessionCountsGrid")) {
+        $("sessionCountsGrid").innerHTML = `
+          <div class="stat-card"><div class="muted">Total</div><div class="stat-value">${scoped.length}</div></div>
+          <div class="stat-card"><div class="muted">Session Started</div><div class="stat-value">${startedCount}</div></div>
+          <div class="stat-card"><div class="muted">Session Ended</div><div class="stat-value">${endedCount}</div></div>
+        `;
+      }
+
+      const activeList = scoped.filter((s) => s.status === "active").sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
+      if ($("stopLatestActiveSessionBtn")) {
+        $("stopLatestActiveSessionBtn").disabled = activeList.length === 0;
+        $("stopLatestActiveSessionBtn").onclick = () => activeList[0] && endSessionById(activeList[0]);
+      }
+
+      await renderIncomingContinueRequests();
+      await renderFreeCoachesAvailability(all);
+
+      if (!listEl) return;
+      if (!scoped.length) {
+        listEl.innerHTML = `<p class="muted">No sessions recorded yet.</p>`;
+        return;
+      }
+
+      listEl.innerHTML = "";
+      scoped.sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0)).slice(0, 25).forEach((s) => {
+        const isOpen = s.status === "active";
+        const targetMins = Number(s.durationMinutes || SESSION_DURATION_MIN);
+        const remStr = isOpen ? formatRemaining(getRemainingMs(s, nowMs)) : "00:00";
+        const startTimeStr = s.startedAt ? new Date(Number(s.startedAt)).toLocaleTimeString() : "-";
+        const endTimeStr = s.endedAt
+          ? new Date(Number(s.endedAt)).toLocaleTimeString()
+          : (s.status === "transferred" ? "Continued to New Coach" : (isOpen ? `Remaining ${remStr}` : "-"));
+        const badgeText = isOpen
+          ? `ACTIVE (${remStr} left)`
+          : (s.status === "transferred" ? "CONTINUED" : "SESSION ENDED");
+
+        const card = document.createElement("div");
+        card.className = "user-row-card";
+        card.innerHTML = `
+          <div>
+            <div class="row">
+              <strong>${escapeHtml(s.studentName || "Student")} ↔ ${escapeHtml(s.coachName || s.assignedCoach || s.username || "Coach")}</strong>
+              <span class="pill-role ${isOpen ? "pill-active" : ""}">${escapeHtml(badgeText)}</span>
+            </div>
+            <div class="muted mt-1">Sport: <strong>${escapeHtml(s.sport || "Session")}</strong> • Total: ${targetMins}m • Start: ${escapeHtml(startTimeStr)} • Status: ${escapeHtml(endTimeStr)}${s.continuedFromCoach ? ` • From: <code>${escapeHtml(s.continuedFromCoach)}</code>` : ""}${s.notes ? ` • ${escapeHtml(s.notes)}` : ""}</div>
+          </div>
+        `;
+        if (isOpen) {
+          const endBtn = document.createElement("button");
+          endBtn.type = "button";
+          endBtn.className = "btn btn-danger btn-sm";
+          endBtn.textContent = "End Session";
+          endBtn.addEventListener("click", () => endSessionById(s));
+          card.appendChild(endBtn);
+        }
+        listEl.appendChild(card);
+      });
+    };
+
+    $("sessionForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const studentName = ($("sessionStudentSelect")?.value || "").trim();
+      const assignedCoach = ($("sessionCoachSelect")?.value || "").trim().toLowerCase();
+      const durationMinutes = SESSION_DURATION_MIN;
+      const notes = ($("sessionNotesInput")?.value || "").trim();
+      if (!studentName || !assignedCoach || (!db && !initFirebase())) return;
+
+      const [users, allSessions] = await Promise.all([
+        fetchCollectionSafe("ba_users"),
+        fetchCollectionSafe("ba_sessions")
+      ]);
+      const matched = users.find((u) => String(u.username || u.id || "").toLowerCase() === assignedCoach);
+      const toCoachName = matched?.name || assignedCoach;
+
+      // Check if this student already has an active session with another coach
+      const existingActiveForStudent = allSessions.find(
+        (s) => s.status === "active" && String(s.studentName || "").trim().toLowerCase() === studentName.toLowerCase()
+      );
+      if (existingActiveForStudent) {
+        const curCoachId = String(existingActiveForStudent.assignedCoach || existingActiveForStudent.username || "").toLowerCase();
+        if (curCoachId !== assignedCoach) {
+          await db.collection(HANDOVER_REQ_COL).add({
+            sessionId: existingActiveForStudent.id,
+            studentName,
+            sport: sport || existingActiveForStudent.sport || "",
+            notes: notes || existingActiveForStudent.notes || "",
+            durationMinutes: Number(existingActiveForStudent.durationMinutes || SESSION_DURATION_MIN),
+            startedAt: Number(existingActiveForStudent.startedAt || Date.now()),
+            fromCoachId: curCoachId,
+            fromCoachName: existingActiveForStudent.coachName || curCoachId,
+            toCoachId: assignedCoach,
+            toCoachName,
+            status: "pending",
+            createdAt: Date.now()
+          });
+          if (statusEl) {
+            statusEl.textContent = `Continue request sent to ${curCoachId} for ${studentName}. Once they click Continue, ${studentName} will appear with remaining time (total 65m).`;
+          }
+          await loadSessions();
+          return;
+        }
+      }
+
+      const startedAtTs = Date.now();
+      await db.collection("ba_sessions").add({
+        studentName,
+        assignedCoach,
+        username: assignedCoach,
+        coachName: toCoachName,
+        startedBy: uname,
+        durationMinutes,
+        notes,
+        status: "active",
+        sessionState: "started",
+        startedAt: startedAtTs,
+        endedAt: null
+      });
+      await db.collection("ba_student_handover_logs").add({
+        studentName,
+        coachId: assignedCoach,
+        coachName: toCoachName,
+        eventType: "PICKUP",
+        status: "PICKED UP",
+        pickedUpAt: startedAtTs,
+        outAt: null,
+        droppedEarly: false,
+        notes,
+        createdAt: startedAtTs
+      });
+      if (statusEl) statusEl.textContent = `Session started (65m): ${studentName} with ${toCoachName}.`;
+      if ($("sessionNotesInput")) $("sessionNotesInput").value = "";
+      await loadSessions();
+    });
+
+    $("refreshSessionsBtn")?.addEventListener("click", async () => {
+      await populateAssignmentDropdowns();
+      await loadSessions();
+    });
+
+    populateAssignmentDropdowns().then(loadSessions);
+  }
+
+  async function renderAdminCoachListModule(bodyEl) {
+    bodyEl.innerHTML = `
+      <div class="row"><h3>Coaches Directory &amp; Add Coach (<code>ba_users</code>)</h3><span id="coachDirCountBadge" class="pill-role">0</span></div>
+      <p class="muted mt-1">Add a new coach with ID &amp; password or view/manage registered coaches.</p>
+      <form id="quickAddCoachForm" class="mt-3">
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="quickCoachIdInput">Coach User ID</label>
+            <input id="quickCoachIdInput" type="text" placeholder="coach.rahul" required />
+          </div>
+          <div class="field">
+            <label for="quickCoachNameInput">Coach Name</label>
+            <input id="quickCoachNameInput" type="text" placeholder="Rahul Sharma" required />
+          </div>
+          <div class="field">
+            <label for="quickCoachPassInput">Password</label>
+            <input id="quickCoachPassInput" type="text" placeholder="coach123" required />
+          </div>
+        </div>
+        <div class="row mt-3">
+          <button id="quickSaveCoachBtn" type="submit" class="btn btn-primary btn-sm">Add Coach Account</button>
+        </div>
+        <p id="quickCoachStatusMsg" class="status-text mt-2"></p>
+      </form>
+      <div class="field mt-3">
+        <label for="coachDirSearchInput">Search Coach Name or ID</label>
+        <input id="coachDirSearchInput" type="text" placeholder="Type coach name or coach.id..." />
+      </div>
+      <div id="coachDirList" class="user-list mt-3"><p class="muted">Loading coaches...</p></div>
+    `;
+    const listEl = $("coachDirList");
+    const users = await fetchCollectionSafe("ba_users");
+    const allCoaches = users
+      .filter((u) => String(u.role || "").toLowerCase() === "coach")
+      .sort((a, b) => String(a.name || a.username || "").localeCompare(String(b.name || b.username || "")));
+
+    const paintCoaches = () => {
+      const q = String($("coachDirSearchInput")?.value || "").trim().toLowerCase();
+      const coaches = !q
+        ? allCoaches
+        : allCoaches.filter((c) => `${c.name || ""} ${c.username || c.id || ""}`.toLowerCase().includes(q));
+      if ($("coachDirCountBadge")) $("coachDirCountBadge").textContent = String(coaches.length);
+
+      if (!listEl) return;
+      if (!coaches.length) {
+        listEl.innerHTML = `<p class="muted">No matching coaches found.</p>`;
+        return;
+      }
+
+      listEl.innerHTML = "";
+      coaches.forEach((c) => {
+        const uname = String(c.username || c.id).toLowerCase();
+        const isActive = c.active !== false;
+        const card = document.createElement("div");
+        card.className = "user-row-card";
+        card.innerHTML = `
+          <div>
+            <strong>${escapeHtml(c.name || uname)}</strong>
+            <div class="muted">ID: <code>${escapeHtml(uname)}</code></div>
+          </div>
+          <span class="pill-role ${isActive ? "pill-active" : "pill-inactive"}">${isActive ? "ACTIVE" : "INACTIVE"}</span>
+        `;
+        listEl.appendChild(card);
+      });
+    };
+
+    if ($("quickAddCoachForm")) {
+      $("quickAddCoachForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const stEl = $("quickCoachStatusMsg");
+        const rawId = ($("quickCoachIdInput")?.value || "").trim().toLowerCase();
+        const coachName = ($("quickCoachNameInput")?.value || "").trim();
+        const pass = ($("quickCoachPassInput")?.value || "").trim();
+        const normalizedId = rawId.startsWith("coach.") ? rawId : `coach.${rawId.replace(/^coach\./, "")}`;
+        if (!/^coach\.[a-z0-9_.-]+$/i.test(normalizedId)) {
+          if (stEl) stEl.textContent = "Enter valid coach ID (e.g. coach.rahul).";
+          return;
+        }
+        if (!coachName || pass.length < 4) {
+          if (stEl) stEl.textContent = "Name and password (min 4 chars) required.";
+          return;
+        }
+        if (!db && !initFirebase()) {
+          if (stEl) stEl.textContent = "Firebase unavailable.";
+          return;
+        }
+        try {
+          if (stEl) stEl.textContent = "Saving coach account...";
+          await db.collection("ba_users").doc(normalizedId).set({
+            username: normalizedId,
+            name: coachName,
+            academyName: "Born Athletes Sports Academy For Special Needs Children",
+            role: "coach",
+            password: pass,
+            active: true,
+            updatedAt: Date.now()
+          }, { merge: true });
+          if (stEl) stEl.textContent = `Saved ${normalizedId} (${coachName}).`;
+          if ($("quickCoachIdInput")) $("quickCoachIdInput").value = "";
+          if ($("quickCoachNameInput")) $("quickCoachNameInput").value = "";
+          if ($("quickCoachPassInput")) $("quickCoachPassInput").value = "";
+          renderAdminCoachListModule(bodyEl);
+        } catch (_) {
+          if (stEl) stEl.textContent = "Error saving coach account.";
+        }
+      });
+    }
+    if ($("coachDirSearchInput")) $("coachDirSearchInput").addEventListener("input", paintCoaches);
+    paintCoaches();
+  }
+
+  async function renderStudentsModule(bodyEl, isCoachView) {
+    bodyEl.innerHTML = `
+      <div class="module-brand-strip"><img src="./logo.jpg" alt="Academy Logo" onerror="this.style.display='none'" /><span class="muted">Born Athletes • Students</span></div>
+      <div class="row"><h3>${isCoachView ? "My Students" : "Students Directory"} (<code>ba_students</code>)</h3><span id="studentsCountBadge" class="pill-role">0</span></div>
+      <p class="muted mt-1">${isCoachView ? "View students and add progress notes." : "Add and manage special needs students and assigned coaches."}</p>
+      ${!isCoachView ? `
+        <form id="addStudentForm" class="mt-3">
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="studentNameInput">Student Name</label>
+              <input id="studentNameInput" type="text" placeholder="Student name" required />
+            </div>
+            <div class="field">
+              <label for="studentSportInput">Primary Sport / Program</label>
+              <input id="studentSportInput" type="text" placeholder="Sport or program" required />
+            </div>
+            <div class="field">
+              <label for="studentCoachInput">Assigned Coach ID</label>
+              <input id="studentCoachInput" type="text" placeholder="coach.id (optional)" />
+            </div>
+          </div>
+          <div class="row mt-3">
+            <button id="addStudentSubmitBtn" type="submit" class="btn btn-primary btn-sm">Add Student</button>
+          </div>
+          <p id="studentStatusMsg" class="status-text mt-2"></p>
+        </form>
+      ` : `
+        <form id="coachStudentNoteForm" class="mt-3">
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="noteStudentSelect">Student</label>
+              <select id="noteStudentSelect"><option value="">Select student...</option></select>
+            </div>
+            <div class="field">
+              <label for="studentProgressInput">Session / Progress Note</label>
+              <input id="studentProgressInput" type="text" placeholder="Good balance drill & participation" required />
+            </div>
+          </div>
+          <div class="row mt-3">
+            <button type="submit" class="btn btn-primary btn-sm">Save Progress Note</button>
+          </div>
+        </form>
+        <p id="studentStatusMsg" class="status-text mt-2"></p>
+        <div class="form-grid-2 mt-3">
+          <div class="field">
+            <label for="filterNotesStudentSelect">Filter Progress Notes by Student</label>
+            <select id="filterNotesStudentSelect"><option value="">All Students</option></select>
+          </div>
+          <div class="field">
+            <label for="filterNotesKeywordInput">Search Progress Notes</label>
+            <input id="filterNotesKeywordInput" type="text" placeholder="Keyword or student name..." />
+          </div>
+        </div>
+        <div class="row mt-3">
+          <button id="clearNoteFilterBtn" type="button" class="btn btn-outline btn-sm">All Students Notes</button>
+          <button id="exportNotesCsvBtn" type="button" class="btn btn-outline btn-sm">Export Progress Notes CSV</button>
+          <span id="notesCountBadge" class="pill-role">0</span>
+        </div>
+        <div id="coachProgressNotesList" class="user-list mt-3"><p class="muted">Loading recent progress notes...</p></div>
+      `}
+      <div class="form-grid-2 mt-3">
+        <div class="field">
+          <label for="studentSearchInput">Search Student or Sport</label>
+          <input id="studentSearchInput" type="text" placeholder="Type name or sport to filter..." />
+        </div>
+        <div class="field">
+          <label for="studentSportFilterSelect">Filter by Sport</label>
+          <select id="studentSportFilterSelect"><option value="">All Sports</option></select>
+        </div>
+        <div class="field">
+          <label for="studentCoachFilterSelect">Filter by Assigned Coach</label>
+          <select id="studentCoachFilterSelect"><option value="">All Coaches</option></select>
+        </div>
+      </div>
+      <div class="row mt-2">
+        <button id="resetStudentFiltersBtn" type="button" class="btn btn-outline btn-sm">Reset Student Filters</button>
+        <span id="filteredStudentsBadge" class="pill-role">0 shown</span>
+      </div>
+      <div id="studentsListEl" class="user-list mt-3"><p class="muted">Loading students...</p></div>
+    `;
+
+    const statusEl = $("studentStatusMsg");
+    const listEl = $("studentsListEl");
+
+    const loadStudents = async () => {
+      const rows = await fetchCollectionSafe("ba_students");
+      if ($("studentsCountBadge")) $("studentsCountBadge").textContent = String(rows.length);
+      const sportSel = $("studentSportFilterSelect");
+      if (sportSel) {
+        const prevSport = sportSel.value;
+        const sports = Array.from(new Set(rows.map((s) => String(s.sport || "").trim()).filter(Boolean))).sort();
+        sportSel.innerHTML = `<option value="">All Sports</option>` + sports.map((sp) => `<option value="${escapeHtml(sp)}">${escapeHtml(sp)}</option>`).join("");
+        if (sports.includes(prevSport)) sportSel.value = prevSport;
+      }
+      const coachSel = $("studentCoachFilterSelect");
+      if (coachSel) {
+        const prevCoach = coachSel.value;
+        const coaches = Array.from(new Set(rows.map((s) => String(s.assignedCoach || "").trim().toLowerCase()).filter(Boolean))).sort();
+        coachSel.innerHTML = `<option value="">All Coaches</option>` + coaches.map((co) => `<option value="${escapeHtml(co)}">${escapeHtml(co)}</option>`).join("");
+        if (coaches.includes(prevCoach)) coachSel.value = prevCoach;
+      }
+      const selectedSport = sportSel?.value || "";
+      const selectedCoach = coachSel?.value || "";
+      const q = String($("studentSearchInput")?.value || "").trim().toLowerCase();
+      const filteredRows = rows
+        .filter((st) => {
+          if (selectedSport && String(st.sport || "").trim() !== selectedSport) return false;
+          if (selectedCoach && String(st.assignedCoach || "").trim().toLowerCase() !== selectedCoach) return false;
+          if (!q) return true;
+          const n = String(st.name || "").toLowerCase();
+          const sp = String(st.sport || "").toLowerCase();
+          const co = String(st.assignedCoach || "").toLowerCase();
+          return n.includes(q) || sp.includes(q) || co.includes(q);
+        })
+        .sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+      if (!listEl) return;
+      if (!filteredRows.length) {
+        listEl.innerHTML = `<p class="muted">No matching students found.</p>`;
+        return;
+      }
+      listEl.innerHTML = "";
+      filteredRows.forEach((st) => {
+        const card = document.createElement("div");
+        card.className = "user-row-card";
+        const left = document.createElement("div");
+        left.innerHTML = `
+          <strong>${escapeHtml(st.name || "Student")}</strong>
+          <div class="muted"> Program: ${escapeHtml(st.sport || "-")} • Coach: <code>${escapeHtml(st.assignedCoach || "Unassigned")}</code></div>
+        `;
+        card.appendChild(left);
+
+        if (!isCoachView) {
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "btn btn-danger btn-sm";
+          delBtn.textContent = "Remove";
+          delBtn.addEventListener("click", async () => {
+            try {
+              await db.collection("ba_students").doc(st.id).delete();
+              if (statusEl) statusEl.textContent = `Removed ${st.name || "student"}.`;
+              loadStudents();
+            } catch (_) {
+              if (statusEl) statusEl.textContent = "Could not remove student.";
+            }
+          });
+          card.appendChild(delBtn);
+        }
+        listEl.appendChild(card);
+      });
+
+      const noteSel = $("noteStudentSelect");
+      if (noteSel) {
+        const prev = noteSel.value;
+        noteSel.innerHTML = `<option value="">Select student...</option>` + rows
+          .map((s) => `<option value="${escapeHtml(s.name || s.id)}">${escapeHtml(s.name || s.id)}</option>`)
+          .join("");
+        if (rows.some((s) => (s.name || s.id) === prev)) noteSel.value = prev;
+      }
+    };
+
+    if (isCoachView && $("coachStudentNoteForm")) {
+      $("coachStudentNoteForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const studentName = ($("noteStudentSelect")?.value || "").trim();
+        const noteText = ($("studentProgressInput")?.value || "").trim();
+        if (!studentName || !noteText) return;
+        if (!db && !initFirebase()) {
+          if (statusEl) statusEl.textContent = "Firebase unavailable.";
+          return;
+        }
+        try {
+          const uname = String(currentUser?.username || "coach.unknown").toLowerCase();
+          await db.collection("ba_session_notes").add({
+            studentName,
+            note: noteText,
+            username: uname,
+            coachName: currentUser?.name || uname,
+            createdAt: Date.now()
+          });
+          if (statusEl) statusEl.textContent = `Saved progress note for ${studentName}.`;
+          if ($("studentProgressInput")) $("studentProgressInput").value = "";
+          await loadProgressNotes();
+        } catch (_) {
+          if (statusEl) statusEl.textContent = "Could not save progress note.";
+        }
+      });
+    }
+
+    if (!isCoachView && $("addStudentForm")) {
+      $("addStudentForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const name = ($("studentNameInput")?.value || "").trim();
+        const sport = ($("studentSportInput")?.value || "").trim();
+        const assignedCoach = ($("studentCoachInput")?.value || "").trim().toLowerCase();
+        if (!name || !sport) return;
+        if (!db && !initFirebase()) {
+          if (statusEl) statusEl.textContent = "Firebase unavailable.";
+          return;
+        }
+        try {
+          await db.collection("ba_students").add({
+            name,
+            sport,
+            assignedCoach: assignedCoach || "",
+            createdAt: Date.now()
+          });
+          if (statusEl) statusEl.textContent = `Added student: ${name}.`;
+          if ($("studentNameInput")) $("studentNameInput").value = "";
+          if ($("studentSportInput")) $("studentSportInput").value = "";
+          if ($("studentCoachInput")) $("studentCoachInput").value = "";
+          loadStudents();
+        } catch (_) {
+          if (statusEl) statusEl.textContent = "Failed to add student.";
+        }
+      });
+    }
+
+    const loadProgressNotes = async () => {
+      const notesBox = $("coachProgressNotesList");
+      if (!notesBox) return;
+      const allNotes = await fetchCollectionSafe("ba_session_notes");
+      const uname = String(currentUser?.username || "").toLowerCase();
+      const baseNotes = (isCoachView
+        ? allNotes.filter((n) => String(n.username || "").toLowerCase() === uname)
+        : allNotes
+      ).sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+
+      const noteFilterSel = $("filterNotesStudentSelect");
+      if (noteFilterSel) {
+        const prevFilter = noteFilterSel.value;
+        const names = Array.from(new Set(baseNotes.map((n) => String(n.studentName || "").trim()).filter(Boolean))).sort();
+        noteFilterSel.innerHTML = `<option value="">All Students</option>` + names.map((nm) => `<option value="${escapeHtml(nm)}">${escapeHtml(nm)}</option>`).join("");
+        if (names.includes(prevFilter)) noteFilterSel.value = prevFilter;
+      }
+
+      const selectedNoteStudent = noteFilterSel?.value || "";
+      const noteKw = String($("filterNotesKeywordInput")?.value || "").trim().toLowerCase();
+      const mine = baseNotes.filter((n) => {
+        const stOk = !selectedNoteStudent || String(n.studentName || "").trim() === selectedNoteStudent;
+        const kwOk = !noteKw || `${n.studentName || ""} ${n.note || ""} ${n.coachName || ""}`.toLowerCase().includes(noteKw);
+        return stOk && kwOk;
+      });
+      if ($("notesCountBadge")) $("notesCountBadge").textContent = String(mine.length);
+
+      if ($("exportNotesCsvBtn")) {
+        $("exportNotesCsvBtn").onclick = () => {
+          const csvRows = mine.map((n) => [
+            n.studentName || "",
+            n.note || "",
+            n.coachName || n.username || "",
+            n.createdAt ? new Date(Number(n.createdAt)).toISOString() : ""
+          ]);
+          downloadCsvFile("born_athletes_student_notes.csv", ["StudentName", "ProgressNote", "Coach", "CreatedAtISO"], csvRows);
+        };
+      }
+
+      if (!mine.length) {
+        notesBox.innerHTML = `<p class="muted">No progress notes saved yet.</p>`;
+        return;
+      }
+
+      notesBox.innerHTML = "";
+      mine.slice(0, 10).forEach((n) => {
+        const card = document.createElement("div");
+        card.className = "user-row-card";
+        const dt = n.createdAt ? new Date(Number(n.createdAt)).toLocaleString() : "";
+        card.innerHTML = `
+          <div>
+            <strong>${escapeHtml(n.studentName || "Student")}</strong>
+            <div class="mt-1">${escapeHtml(n.note || "")}</div>
+            <div class="muted mt-1">${escapeHtml(dt)}</div>
+          </div>
+        `;
+        notesBox.appendChild(card);
+      });
+    };
+
+    if ($("studentSearchInput")) $("studentSearchInput").addEventListener("input", loadStudents);
+    if ($("studentSportFilterSelect")) $("studentSportFilterSelect").addEventListener("change", loadStudents);
+    if ($("studentCoachFilterSelect")) $("studentCoachFilterSelect").addEventListener("change", loadStudents);
+    if ($("resetStudentFiltersBtn")) {
+      $("resetStudentFiltersBtn").addEventListener("click", () => {
+        if ($("studentSearchInput")) $("studentSearchInput").value = "";
+        if ($("studentSportFilterSelect")) $("studentSportFilterSelect").value = "";
+        if ($("studentCoachFilterSelect")) $("studentCoachFilterSelect").value = "";
+        loadStudents();
+      });
+    }
+    await loadStudents();
+    if (isCoachView) {
+      if ($("filterNotesStudentSelect")) $("filterNotesStudentSelect").addEventListener("change", loadProgressNotes);
+      if ($("filterNotesKeywordInput")) $("filterNotesKeywordInput").addEventListener("input", loadProgressNotes);
+      if ($("clearNoteFilterBtn")) {
+        $("clearNoteFilterBtn").addEventListener("click", () => {
+          if ($("filterNotesStudentSelect")) $("filterNotesStudentSelect").value = "";
+          if ($("filterNotesKeywordInput")) $("filterNotesKeywordInput").value = "";
+          loadProgressNotes();
+        });
+      }
+      await loadProgressNotes();
+    }
+  }
+
+  async function renderCoachHandoverModule(bodyEl) {
+    const uname = String(currentUser?.username || "coach.unknown").toLowerCase();
+    bodyEl.innerHTML = `
+      <div class="row"><h3>Shift Handover Notes (<code>ba_handovers</code>)</h3><span id="handoverCountBadge" class="pill-role">0</span></div>
+      <p class="muted mt-1">Share key updates, equipment status, or student notes for the next shift or admin.</p>
+      <form id="handoverForm" class="mt-3">
+        <div class="field">
+          <label for="handoverCategoryInput">Category</label>
+          <select id="handoverCategoryInput">
+            <option value="General">General Shift</option>
+            <option value="Equipment">Equipment</option>
+            <option value="Student Care">Student Care</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="handoverNoteInput">Handover Note</label>
+          <textarea id="handoverNoteInput" placeholder="Write shift handover details..." required></textarea>
+        </div>
+        <div class="row mt-3">
+          <button type="submit" class="btn btn-primary btn-sm">Save Handover</button>
+        </div>
+        <p id="handoverStatusMsg" class="status-text mt-2"></p>
+      </form>
+      <div class="form-grid-2 mt-3">
+        <div class="field">
+          <label for="handoverFilterSelect">Filter by Category</label>
+          <select id="handoverFilterSelect">
+            <option value="">All Categories</option>
+            <option value="General">General Shift</option>
+            <option value="Equipment">Equipment</option>
+            <option value="Student Care">Student Care</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="handoverSearchInput">Search Handover Notes</label>
+          <input id="handoverSearchInput" type="text" placeholder="Keyword or coach name..." />
+        </div>
+      </div>
+      <div class="row mt-2">
+        <button type="button" class="btn btn-outline btn-sm handover-cat-pill" data-hcat="">All</button>
+        <button type="button" class="btn btn-outline btn-sm handover-cat-pill" data-hcat="General">General</button>
+        <button type="button" class="btn btn-outline btn-sm handover-cat-pill" data-hcat="Equipment">Equipment</button>
+        <button type="button" class="btn btn-outline btn-sm handover-cat-pill" data-hcat="Student Care">Student Care</button>
+        <button id="resetHandoverFiltersBtn" type="button" class="btn btn-outline btn-sm">Reset</button>
+      </div>
+      <div id="handoverListEl" class="user-list mt-3"><p class="muted">Loading handovers...</p></div>
+    `;
+
+    const statusEl = $("handoverStatusMsg");
+    const listEl = $("handoverListEl");
+
+    const loadHandovers = async () => {
+      const rows = await fetchCollectionSafe("ba_handovers");
+      if ($("handoverCountBadge")) $("handoverCountBadge").textContent = String(rows.length);
+      const catFilter = $("handoverFilterSelect")?.value || "";
+      const hQuery = String($("handoverSearchInput")?.value || "").trim().toLowerCase();
+      rows = rows
+        .filter((h) => {
+          const catOk = !catFilter || String(h.category || "General") === catFilter;
+          const qOk = !hQuery || `${h.note || ""} ${h.coachName || ""} ${h.username || ""}`.toLowerCase().includes(hQuery);
+          return catOk && qOk;
+        })
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      if ($("exportSessionsCsvBtn")) {
+        $("exportSessionsCsvBtn").onclick = () => {
+          const csvRows = rows.map((s) => [
+            s.sport || "",
+            s.status || "",
+            s.coachName || s.username || "",
+            s.notes || "",
+            s.startedAt ? new Date(Number(s.startedAt)).toISOString() : "",
+            s.endedAt ? new Date(Number(s.endedAt)).toISOString() : ""
+          ]);
+          downloadCsvFile("born_athletes_sessions.csv", ["Sport", "Status", "Coach", "Notes", "StartedAtISO", "EndedAtISO"], csvRows);
+        };
+      }
+
+      if (!listEl) return;
+      if (!rows.length) {
+        listEl.innerHTML = `<p class="muted">No handover notes yet.</p>`;
+        return;
+      }
+      listEl.innerHTML = "";
+      rows.slice(0, 15).forEach((h) => {
+        const card = document.createElement("div");
+        card.className = "user-row-card";
+        const dt = h.createdAt ? new Date(h.createdAt).toLocaleString() : "";
+        card.innerHTML = `
+          <div>
+            <div class="row">
+              <strong>${escapeHtml(h.coachName || h.username || "Coach")}</strong>
+              <span class="pill-role">${escapeHtml(h.category || "General")}</span>
+            </div>
+            <div class="mt-1">${escapeHtml(h.note || "")}</div>
+            <div class="muted mt-1">${escapeHtml(dt)}</div>
+          </div>
+        `;
+        listEl.appendChild(card);
+      });
+
+      const noteSel = $("noteStudentSelect");
+      if (noteSel) {
+        const prev = noteSel.value;
+        noteSel.innerHTML = `<option value="">Select student...</option>` + rows
+          .map((s) => `<option value="${escapeHtml(s.name || s.id)}">${escapeHtml(s.name || s.id)}</option>`)
+          .join("");
+        if (rows.some((s) => (s.name || s.id) === prev)) noteSel.value = prev;
+      }
+    };
+
+    if (isCoachView && $("coachStudentNoteForm")) {
+      $("coachStudentNoteForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const studentName = ($("noteStudentSelect")?.value || "").trim();
+        const noteText = ($("studentProgressInput")?.value || "").trim();
+        if (!studentName || !noteText) return;
+        if (!db && !initFirebase()) {
+          if (statusEl) statusEl.textContent = "Firebase unavailable.";
+          return;
+        }
+        try {
+          const uname = String(currentUser?.username || "coach.unknown").toLowerCase();
+          await db.collection("ba_session_notes").add({
+            studentName,
+            note: noteText,
+            username: uname,
+            coachName: currentUser?.name || uname,
+            createdAt: Date.now()
+          });
+          if (statusEl) statusEl.textContent = `Saved progress note for ${studentName}.`;
+          if ($("studentProgressInput")) $("studentProgressInput").value = "";
+          await loadProgressNotes();
+        } catch (_) {
+          if (statusEl) statusEl.textContent = "Could not save progress note.";
+        }
+      });
+    }
+
+    if ($("handoverForm")) {
+      $("handoverForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const note = ($("handoverNoteInput")?.value || "").trim();
+        if (!note) return;
+        if (!db && !initFirebase()) {
+          if (statusEl) statusEl.textContent = "Firebase unavailable.";
+          return;
+        }
+        try {
+          const category = $("handoverCategoryInput")?.value || "General";
+          await db.collection("ba_handovers").add({
+            username: uname,
+            coachName: currentUser?.name || uname,
+            category,
+            note,
+            createdAt: Date.now()
+          });
+          if (statusEl) statusEl.textContent = "Handover note saved.";
+          if ($("handoverNoteInput")) $("handoverNoteInput").value = "";
+          loadHandovers();
+        } catch (_) {
+          if (statusEl) statusEl.textContent = "Failed to save handover.";
+        }
+      });
+    }
+
+    if ($("handoverFilterSelect")) $("handoverFilterSelect").addEventListener("change", loadHandovers);
+    if ($("handoverSearchInput")) $("handoverSearchInput").addEventListener("input", loadHandovers);
+    bodyEl.querySelectorAll(".handover-cat-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const chosen = btn.getAttribute("data-hcat") || "";
+        if ($("handoverFilterSelect")) $("handoverFilterSelect").value = chosen;
+        loadHandovers();
+      });
+    });
+    if ($("resetHandoverFiltersBtn")) {
+      $("resetHandoverFiltersBtn").addEventListener("click", () => {
+        if ($("handoverFilterSelect")) $("handoverFilterSelect").value = "";
+        if ($("handoverSearchInput")) $("handoverSearchInput").value = "";
+        loadHandovers();
+      });
+    }
+    await loadHandovers();
+  }
+
+  async function renderHistoryModule(bodyEl, isCoachView) {
+    const uname = String(currentUser?.username || "").toLowerCase();
+    bodyEl.innerHTML = `
+      <div class="module-brand-strip"><img src="./logo.jpg" alt="Academy Logo" onerror="this.style.display='none'" /><span class="muted">Born Athletes • History</span></div>
+      <h3>${isCoachView ? "My Activity History" : "Academy History"}</h3>
+      <p class="muted mt-1">Combined summary of attendance check-ins/outs and coaching sessions.</p>
+      <div class="form-grid-2 mt-3">
+        <div class="field">
+          <label for="historyCategoryFilter">Filter History</label>
+          <select id="historyCategoryFilter">
+            <option value="all">All Records</option>
+            <option value="att">Attendance Only</option>
+            <option value="sess">Sessions Only</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="historySearchInput">Search History</label>
+          <input id="historySearchInput" type="text" placeholder="Coach, action, sport or distance..." />
+        </div>
+      </div>
+      <div class="row mt-3">
+        <button id="exportHistoryCsvBtn" type="button" class="btn btn-outline btn-sm">Export History CSV</button>
+      </div>
+      <div id="historyStatsEl" class="stat-grid mt-3"></div>
+      <div id="historyFeedEl" class="user-list mt-4"><p class="muted">Loading history...</p></div>
+    `;
+
+    const [attRows, sessRows] = await Promise.all([
+      fetchCollectionSafe("ba_attendance"),
+      fetchCollectionSafe("ba_sessions")
+    ]);
+
+    const myAtt = isCoachView ? attRows.filter((r) => String(r.username || "").toLowerCase() === uname) : attRows;
+    const mySess = isCoachView ? sessRows.filter((s) => String(s.username || "").toLowerCase() === uname) : sessRows;
+
+    const statsEl = $("historyStatsEl");
+    if (statsEl) {
+      statsEl.innerHTML = `
+        <div class="stat-card"><div class="muted">Attendance Logs</div><div class="stat-value">${myAtt.length}</div></div>
+        <div class="stat-card"><div class="muted">Sessions</div><div class="stat-value">${mySess.length}</div></div>
+      `;
+    }
+
+    const allCombined = [
+      ...myAtt.map((r) => ({
+        ts: Number(r.timestamp || 0),
+        kind: "att",
+        title: `${r.coachName || r.username || "Coach"} • ${String(r.action || "").toUpperCase()}${(r.autoCheckout || r.autoCheckIn) ? " (AUTO)" : ""}`,
+        sub: `${r.timestamp ? new Date(Number(r.timestamp)).toLocaleString() : ""} • Dist: ${r.distanceMeters ?? "-"}m`
+      })),
+      ...mySess.map((s) => ({
+        ts: Number(s.startedAt || 0),
+        kind: "sess",
+        title: `Session: ${s.sport || "Session"} (${String(s.status || "").toUpperCase()})`,
+        sub: `${s.coachName || s.username || ""} • ${s.startedAt ? new Date(Number(s.startedAt)).toLocaleString() : ""}`
+      }))
+    ].sort((a, b) => b.ts - a.ts);
+
+    const paintHistory = () => {
+      const hKind = $("historyCategoryFilter")?.value || "all";
+      const hQuery = String($("historySearchInput")?.value || "").trim().toLowerCase();
+      const combined = allCombined.filter((x) => {
+        const kOk = hKind === "all" || x.kind === hKind;
+        const qOk = !hQuery || `${x.title || ""} ${x.sub || ""}`.toLowerCase().includes(hQuery);
+        return kOk && qOk;
+      });
+
+      if ($("exportHistoryCsvBtn")) {
+        $("exportHistoryCsvBtn").onclick = () => {
+          const csvRows = combined.map((it) => [
+            it.title,
+            it.sub,
+            it.ts ? new Date(it.ts).toISOString() : ""
+          ]);
+          downloadCsvFile("born_athletes_history.csv", ["Activity", "Details", "TimestampISO"], csvRows);
+        };
+      }
+
+      const feedEl = $("historyFeedEl");
+      if (!feedEl) return;
+      if (!combined.length) {
+        feedEl.innerHTML = `<p class="muted">No history records found.</p>`;
+        return;
+      }
+
+      feedEl.innerHTML = "";
+      combined.slice(0, 25).forEach((item) => {
+        const card = document.createElement("div");
+        card.className = "user-row-card";
+        card.innerHTML = `
+          <div>
+            <strong>${escapeHtml(item.title)}</strong>
+            <div class="muted">${escapeHtml(item.sub)}</div>
+          </div>
+        `;
+        feedEl.appendChild(card);
+      });
+    };
+
+    if ($("historyCategoryFilter")) $("historyCategoryFilter").addEventListener("change", paintHistory);
+    if ($("historySearchInput")) $("historySearchInput").addEventListener("input", paintHistory);
+    paintHistory();
+  }
+
+
+  function downloadCsvFile(filename, headers, rows) {
+    const safeRows = Array.isArray(rows) ? rows : [];
+    const confirmed = window.confirm(
+      `Download CSV file "${filename}" with ${safeRows.length} record(s)?`
+    );
+    if (!confirmed) return;
+
+    const escapeCsv = (val) => {
+      const s = String(val ?? "");
+      if (/[",\n\r]/.test(s)) {
+        return `"${s.replace(/"/g, '""')}"`;
+      }
+      return s;
+    };
+    const csvLines = [
+      headers.map(escapeCsv).join(","),
+      ...safeRows.map((r) => (Array.isArray(r) ? r.map(escapeCsv).join(",") : escapeCsv(r)))
+    ];
+    const blob = new Blob([csvLines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function renderAdminAlertsModule(bodyEl) {
+    bodyEl.innerHTML = `
+      <div class="module-brand-strip"><img src="./logo.jpg" alt="Academy Logo" onerror="this.style.display='none'" /><span class="muted">Born Athletes • Alerts</span></div>
+      <div class="row"><h3>Admin In-App Alerts &amp; Activity Feed</h3><span id="alertsFilteredCountBadge" class="pill-role">0</span></div>
+      <p class="muted mt-1">Unread badge tracks new check-ins, check-outs, sessions, and handovers since last review.</p>
+      <div class="field mt-3">
+        <label for="alertTypeFilterSelect">Filter Alert Type</label>
+        <select id="alertTypeFilterSelect">
+          <option value="">All Activity</option>
+          <option value="CHECK-IN">Check-In</option>
+          <option value="CHECK-OUT">Check-Out</option>
+          <option value="SESSION">Session</option>
+          <option value="HANDOVER">Handover</option>
+        </select>
+      </div>
+      <div class="row mt-3">
+        <button id="refreshAlertsBtn" type="button" class="btn btn-primary btn-sm">Refresh Alerts</button>
+        <button id="markAlertsReadBtn" type="button" class="btn btn-outline btn-sm">Mark All as Read</button>
+        <button id="exportAlertsCsvBtn" type="button" class="btn btn-outline btn-sm">Export CSV</button>
+      </div>
+      <p id="alertsStatusMsg" class="status-text mt-2"></p>
+      <div id="adminAlertsFeed" class="user-list mt-3"><p class="muted">Loading alerts...</p></div>
+    `;
+
+    const feedEl = $("adminAlertsFeed");
+    const statusEl = $("alertsStatusMsg");
+    let latestExportRows = [];
+    let latestMaxTs = 0;
+
+    const loadAlerts = async () => {
+      const [attRows, sessRows, handRows] = await Promise.all([
+        fetchCollectionSafe("ba_attendance"),
+        fetchCollectionSafe("ba_sessions"),
+        fetchCollectionSafe("ba_handovers")
+      ]);
+
+      const lastSeen = getLastSeenAlertTs();
+      const feed = [
+        ...attRows.map((r) => ({
+          ts: Number(r.timestamp || 0),
+          tag: String(r.action || "ATTENDANCE").toUpperCase(),
+          title: `${r.coachName || r.username || "Coach"} • ${String(r.action || "").toUpperCase()}`,
+          sub: `${r.timestamp ? new Date(r.timestamp).toLocaleString() : ""} • Dist: ${r.distanceMeters ?? "-"}m (${r.withinRadius ? "IN ZONE" : "OUTSIDE"})`,
+          active: String(r.action || "").toLowerCase() === "check-in"
+        })),
+        ...sessRows.map((s) => ({
+          ts: Number(s.startedAt || 0),
+          tag: "SESSION",
+          title: `${s.sport || "Session"} (${String(s.status || "active").toUpperCase()})`,
+          sub: `${s.coachName || s.username || "Coach"} • ${s.startedAt ? new Date(s.startedAt).toLocaleString() : ""}`,
+          active: s.status === "active"
+        })),
+        ...handRows.map((h) => ({
+          ts: Number(h.createdAt || 0),
+          tag: "HANDOVER",
+          title: `Handover by ${h.coachName || h.username || "Coach"}`,
+          sub: `${h.note || ""} (${h.createdAt ? new Date(h.createdAt).toLocaleString() : ""})`,
+          active: false
+        }))
+      ].sort((a, b) => b.ts - a.ts);
+
+      const selectedAlertType = $("alertTypeFilterSelect")?.value || "";
+      const filteredFeed = selectedAlertType
+        ? feed.filter((it) => String(it.tag || "").toUpperCase() === selectedAlertType)
+        : feed;
+
+      if ($("alertsFilteredCountBadge")) $("alertsFilteredCountBadge").textContent = String(filteredFeed.length);
+      latestMaxTs = feed.reduce((m, x) => Math.max(m, Number(x.ts || 0)), 0);
+      latestExportRows = filteredFeed.map((item) => [
+        item.tag,
+        item.title,
+        item.sub,
+        item.ts ? new Date(item.ts).toISOString() : ""
+      ]);
+
+      if (!feedEl) return;
+      if (!filteredFeed.length) {
+        feedEl.innerHTML = `<p class="muted">No matching alerts or activity items.</p>`;
+        return;
+      }
+
+      feedEl.innerHTML = "";
+      filteredFeed.slice(0, 25).forEach((item) => {
+        const isUnread = Number(item.ts || 0) > lastSeen;
+        const card = document.createElement("div");
+        card.className = "user-row-card";
+        card.innerHTML = `
+          <div>
+            <div class="row">
+              <strong>${escapeHtml(item.title)}</strong>
+              ${isUnread ? `<span class="pill-role pill-inactive">NEW</span>` : ""}
+            </div>
+            <div class="muted mt-1">${escapeHtml(item.sub)}</div>
+          </div>
+          <span class="pill-role ${item.active ? "pill-active" : ""}">${escapeHtml(item.tag)}</span>
+        `;
+        feedEl.appendChild(card);
+      });
+    };
+
+    if ($("alertTypeFilterSelect")) $("alertTypeFilterSelect").addEventListener("change", loadAlerts);
+    if ($("refreshAlertsBtn")) $("refreshAlertsBtn").addEventListener("click", async () => {
+      await loadAlerts();
+      await refreshAdminAlertBadge();
+      if (statusEl) statusEl.textContent = "Alerts refreshed.";
+    });
+
+    if ($("markAlertsReadBtn")) {
+      $("markAlertsReadBtn").addEventListener("click", async () => {
+        setLastSeenAlertTs(latestMaxTs || Date.now());
+        await refreshAdminAlertBadge();
+        await loadAlerts();
+        if (statusEl) statusEl.textContent = "All alerts marked as read.";
+      });
+    }
+
+    if ($("exportAlertsCsvBtn")) {
+      $("exportAlertsCsvBtn").addEventListener("click", () => {
+        downloadCsvFile("born_athletes_alerts.csv", ["Type", "Title", "Details", "TimestampISO"], latestExportRows);
+      });
+    }
+
+    await loadAlerts();
+  }
+
+
+  function getLastSeenAlertTs() {
+    try {
+      return Number(localStorage.getItem(STORAGE_ADMIN_ALERTS_SEEN_KEY) || "0") || 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  function setLastSeenAlertTs(ts) {
+    try {
+      localStorage.setItem(STORAGE_ADMIN_ALERTS_SEEN_KEY, String(Number(ts || Date.now())));
+    } catch (_) {}
+  }
+
+  async function refreshAdminAlertBadge() {
+    const badgeEl = $("adminAlertBadgeCount");
+    if (!badgeEl) return;
+    const [attRows, sessRows, handRows] = await Promise.all([
+      fetchCollectionSafe("ba_attendance"),
+      fetchCollectionSafe("ba_sessions"),
+      fetchCollectionSafe("ba_handovers")
+    ]);
+    const allTs = [
+      ...attRows.map((r) => Number(r.timestamp || 0)),
+      ...sessRows.map((s) => Number(s.startedAt || 0)),
+      ...handRows.map((h) => Number(h.createdAt || 0))
+    ].filter((t) => t > 0);
+
+    const lastSeen = getLastSeenAlertTs();
+    const unreadCount = allTs.filter((t) => t > lastSeen).length;
+    badgeEl.textContent = String(unreadCount);
+  }
+
+  function openAdminAlertsScreen() {
+    activeRoleView = "admin";
+    if ($("featureRoleBadge")) $("featureRoleBadge").textContent = "ADMIN • ALERTS";
+    if ($("featureTitle")) $("featureTitle").textContent = "🔔 Alerts";
+    if ($("featureSubtitle")) $("featureSubtitle").textContent = `Signed in as ${currentUser?.username || "admin"}`;
+    const bodyEl = $("featureBody");
+    if (bodyEl) {
+      renderAdminAlertsModule(bodyEl);
+    }
+    showScreen("featureScreen");
+  }
+
+
+  async function renderFeesModule(bodyEl) {
+    bodyEl.innerHTML = `
+      <div class="module-brand-strip"><img src="./logo.jpg" alt="Academy Logo" onerror="this.style.display='none'" /><span class="muted">Born Athletes • Fees &amp; Dues</span></div>
+      <div class="row"><h3>Student Fees &amp; Dues (<code>ba_fees</code>)</h3><span id="feesCountBadge" class="pill-role">0</span></div>
+      <p class="muted mt-1">Record monthly/program fee payments, track pending dues, and export fee logs.</p>
+      <form id="addFeeForm" class="mt-3">
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="feeStudentInput">Student Name</label>
+            <input id="feeStudentInput" type="text" placeholder="Student name" required />
+          </div>
+          <div class="field">
+            <label for="feeAmountInput">Amount (INR)</label>
+            <input id="feeAmountInput" type="number" min="0" step="any" placeholder="1500" required />
+          </div>
+          <div class="field">
+            <label for="feeMonthInput">Month / Batch</label>
+            <input id="feeMonthInput" type="text" placeholder="Dec 2026" />
+          </div>
+          <div class="field">
+            <label for="feeStatusSelect">Payment Status</label>
+            <select id="feeStatusSelect">
+              <option value="paid">PAID</option>
+              <option value="pending">PENDING</option>
+              <option value="partial">PARTIAL</option>
+            </select>
+          </div>
+        </div>
+        <div class="row mt-3">
+          <button type="submit" class="btn btn-primary btn-sm">Save Fee Record</button>
+          <button id="exportFeesCsvBtn" type="button" class="btn btn-outline btn-sm">Export Fees CSV</button>
+        </div>
+        <p id="feeStatusMsg" class="status-text mt-2"></p>
+      </form>
+      <div class="form-grid-2 mt-3">
+        <div class="field">
+          <label for="feeFilterStatus">Filter Status</label>
+          <select id="feeFilterStatus">
+            <option value="">All Statuses</option>
+            <option value="paid">PAID</option>
+            <option value="pending">PENDING</option>
+            <option value="partial">PARTIAL</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="feeSearchInput">Search Student or Month</label>
+          <input id="feeSearchInput" type="text" placeholder="Type name or month..." />
+        </div>
+      </div>
+      <div id="feesStatsGrid" class="stat-grid mt-3"></div>
+      <div id="feesListEl" class="user-list mt-3"><p class="muted">Loading fee records...</p></div>
+    `;
+
+    const statusEl = $("feeStatusMsg");
+    const listEl = $("feesListEl");
+
+    const loadFees = async () => {
+      const rows = await fetchCollectionSafe("ba_fees");
+      const fStatus = String($("feeFilterStatus")?.value || "").toLowerCase();
+      const q = String($("feeSearchInput")?.value || "").trim().toLowerCase();
+
+      const filtered = rows
+        .filter((r) => {
+          const stOk = !fStatus || String(r.status || "").toLowerCase() === fStatus;
+          const qOk = !q || `${r.studentName || ""} ${r.monthLabel || ""}`.toLowerCase().includes(q);
+          return stOk && qOk;
+        })
+        .sort((a, b) => Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0));
+
+      if ($("feesCountBadge")) $("feesCountBadge").textContent = String(filtered.length);
+      const totalAmt = filtered.reduce((acc, r) => acc + (Number(r.amount) || 0), 0);
+      const paidAmt = filtered
+        .filter((r) => String(r.status || "").toLowerCase() === "paid")
+        .reduce((acc, r) => acc + (Number(r.amount) || 0), 0);
+      const pendingAmt = filtered
+        .filter((r) => String(r.status || "").toLowerCase() !== "paid")
+        .reduce((acc, r) => acc + (Number(r.amount) || 0), 0);
+
+      if ($("feesStatsGrid")) {
+        $("feesStatsGrid").innerHTML = `
+          <div class="stat-card"><div class="muted">Total Shown</div><div class="stat-value">₹${totalAmt}</div></div>
+          <div class="stat-card"><div class="muted">Paid</div><div class="stat-value">₹${paidAmt}</div></div>
+          <div class="stat-card"><div class="muted">Pending / Partial</div><div class="stat-value">₹${pendingAmt}</div></div>
+        `;
+      }
+
+      if ($("exportFeesCsvBtn")) {
+        $("exportFeesCsvBtn").onclick = () => {
+          const csvRows = filtered.map((r) => [
+            r.studentName || "",
+            r.monthLabel || "",
+            r.amount ?? 0,
+            String(r.status || "pending").toUpperCase(),
+            r.updatedAt ? new Date(Number(r.updatedAt)).toISOString() : ""
+          ]);
+          downloadCsvFile("born_athletes_fees.csv", ["StudentName", "Month", "AmountINR", "Status", "UpdatedAtISO"], csvRows);
+        };
+      }
+
+      if (!listEl) return;
+      if (!filtered.length) {
+        listEl.innerHTML = `<p class="muted">No fee records match this filter.</p>`;
+        return;
+      }
+
+      listEl.innerHTML = "";
+      filtered.slice(0, 30).forEach((r) => {
+        const st = String(r.status || "pending").toLowerCase();
+        const card = document.createElement("div");
+        card.className = "user-row-card";
+        const left = document.createElement("div");
+        left.innerHTML = `
+          <div class="row">
+            <strong>${escapeHtml(r.studentName || "Student")}</strong>
+            <span class="pill-role ${st === "paid" ? "pill-active" : "pill-inactive"}">${escapeHtml(st.toUpperCase())}</span>
+          </div>
+          <div class="muted mt-1">Amount: <strong>₹${escapeHtml(String(r.amount ?? 0))}</strong>${r.monthLabel ? ` • ${escapeHtml(r.monthLabel)}` : ""}</div>
+        `;
+        const right = document.createElement("div");
+        right.className = "row";
+
+        const toggleBtn = document.createElement("button");
+        toggleBtn.type = "button";
+        toggleBtn.className = "btn btn-outline btn-sm";
+        toggleBtn.textContent = st === "paid" ? "Mark Pending" : "Mark Paid";
+        toggleBtn.addEventListener("click", async () => {
+          try {
+            const nextStatus = st === "paid" ? "pending" : "paid";
+            await db.collection("ba_fees").doc(r.id).set({ status: nextStatus, updatedAt: Date.now() }, { merge: true });
+            loadFees();
+          } catch (_) {
+            if (statusEl) statusEl.textContent = "Failed to update fee status.";
+          }
+        });
+        right.appendChild(toggleBtn);
+        card.appendChild(left);
+        card.appendChild(right);
+        listEl.appendChild(card);
+      });
+    };
+
+    if ($("addFeeForm")) {
+      $("addFeeForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const studentName = ($("feeStudentInput")?.value || "").trim();
+        const amount = Number($("feeAmountInput")?.value || 0);
+        const monthLabel = ($("feeMonthInput")?.value || "").trim();
+        const status = $("feeStatusSelect")?.value || "paid";
+        if (!studentName || Number.isNaN(amount)) return;
+        if (!db && !initFirebase()) {
+          if (statusEl) statusEl.textContent = "Firebase unavailable.";
+          return;
+        }
+        try {
+          await db.collection("ba_fees").add({
+            studentName,
+            amount,
+            monthLabel,
+            status,
+            createdAt: Date.now(),
+            updatedAt: Date.now()
+          });
+          if (statusEl) statusEl.textContent = `Saved fee record for ${studentName}.`;
+          if ($("feeStudentInput")) $("feeStudentInput").value = "";
+          if ($("feeAmountInput")) $("feeAmountInput").value = "";
+          if ($("feeMonthInput")) $("feeMonthInput").value = "";
+          loadFees();
+        } catch (_) {
+          if (statusEl) statusEl.textContent = "Could not save fee record.";
+        }
+      });
+    }
+
+    if ($("feeFilterStatus")) $("feeFilterStatus").addEventListener("change", loadFees);
+    if ($("feeSearchInput")) $("feeSearchInput").addEventListener("input", loadFees);
+    await loadFees();
+  }
+
+  async function renderEquipmentModule(bodyEl, isCoachView) {
+    bodyEl.innerHTML = `
+      <div class="module-brand-strip"><img src="./logo.jpg" alt="Academy Logo" onerror="this.style.display='none'" /><span class="muted">Born Athletes • Equipment</span></div>
+      <div class="row"><h3>Sports Equipment &amp; Stock (<code>ba_equipment</code>)</h3><span id="eqCountBadge" class="pill-role">0</span></div>
+      <p class="muted mt-1">Track training gear, cones, balls, and adaptive aids; adjust quantity or log condition.</p>
+      <form id="addEquipmentForm" class="mt-3">
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="eqItemNameInput">Equipment / Gear Name</label>
+            <input id="eqItemNameInput" type="text" placeholder="Agility Cones / Sensory Balls" required />
+          </div>
+          <div class="field">
+            <label for="eqQtyInput">Quantity</label>
+            <input id="eqQtyInput" type="number" min="0" value="10" required />
+          </div>
+          <div class="field">
+            <label for="eqConditionSelect">Condition</label>
+            <select id="eqConditionSelect">
+              <option value="good">GOOD</option>
+              <option value="needs_repair">NEEDS REPAIR</option>
+              <option value="low_stock">LOW STOCK</option>
+            </select>
+          </div>
+        </div>
+        <div class="row mt-3">
+          <button type="submit" class="btn btn-primary btn-sm">Add / Save Gear</button>
+          <button id="exportEqCsvBtn" type="button" class="btn btn-outline btn-sm">Export Equipment CSV</button>
+        </div>
+        <p id="eqStatusMsg" class="status-text mt-2"></p>
+      </form>
+      <div class="field mt-3">
+        <label for="eqSearchInput">Search Equipment</label>
+        <input id="eqSearchInput" type="text" placeholder="Search gear name or condition..." />
+      </div>
+      <div id="eqStatsGrid" class="stat-grid mt-3"></div>
+      <div id="eqListEl" class="user-list mt-3"><p class="muted">Loading equipment...</p></div>
+    `;
+
+    const statusEl = $("eqStatusMsg");
+    const listEl = $("eqListEl");
+
+    const loadEquipment = async () => {
+      const rows = await fetchCollectionSafe("ba_equipment");
+      const q = String($("eqSearchInput")?.value || "").trim().toLowerCase();
+      const filtered = rows
+        .filter((r) => !q || `${r.name || ""} ${r.condition || ""}`.toLowerCase().includes(q))
+        .sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+
+      if ($("eqCountBadge")) $("eqCountBadge").textContent = String(filtered.length);
+      const totalUnits = filtered.reduce((acc, r) => acc + (Number(r.quantity) || 0), 0);
+      const repairCount = filtered.filter((r) => String(r.condition || "").toLowerCase() === "needs_repair").length;
+
+      if ($("eqStatsGrid")) {
+        $("eqStatsGrid").innerHTML = `
+          <div class="stat-card"><div class="muted">Items</div><div class="stat-value">${filtered.length}</div></div>
+          <div class="stat-card"><div class="muted">Total Units</div><div class="stat-value">${totalUnits}</div></div>
+          <div class="stat-card"><div class="muted">Needs Repair</div><div class="stat-value">${repairCount}</div></div>
+        `;
+      }
+
+      if ($("exportEqCsvBtn")) {
+        $("exportEqCsvBtn").onclick = () => {
+          const csvRows = filtered.map((r) => [
+            r.name || "",
+            r.quantity ?? 0,
+            String(r.condition || "good").toUpperCase(),
+            r.updatedBy || ""
+          ]);
+          downloadCsvFile("born_athletes_equipment.csv", ["ItemName", "Quantity", "Condition", "UpdatedBy"], csvRows);
+        };
+      }
+
+      if (!listEl) return;
+      if (!filtered.length) {
+        listEl.innerHTML = `<p class="muted">No equipment items found.</p>`;
+        return;
+      }
+
+      listEl.innerHTML = "";
+      filtered.forEach((r) => {
+        const qty = Number(r.quantity) || 0;
+        const cond = String(r.condition || "good").toLowerCase();
+        const card = document.createElement("div");
+        card.className = "user-row-card";
+        const left = document.createElement("div");
+        left.innerHTML = `
+          <div class="row">
+            <strong>${escapeHtml(r.name || "Gear")}</strong>
+            <span class="pill-role ${cond === "good" ? "pill-active" : "pill-inactive"}">${escapeHtml(cond.replace("_", " ").toUpperCase())}</span>
+          </div>
+          <div class="muted mt-1">Stock: <strong>${qty}</strong>${r.updatedBy ? ` • By ${escapeHtml(r.updatedBy)}` : ""}</div>
+        `;
+        const right = document.createElement("div");
+        right.className = "row";
+
+        const minusBtn = document.createElement("button");
+        minusBtn.type = "button";
+        minusBtn.className = "btn btn-outline btn-sm";
+        minusBtn.textContent = "-1";
+        minusBtn.addEventListener("click", async () => {
+          try {
+            const nextQty = Math.max(0, qty - 1);
+            await db.collection("ba_equipment").doc(r.id).set({
+              quantity: nextQty,
+              updatedBy: currentUser?.username || "user",
+              updatedAt: Date.now()
+            }, { merge: true });
+            loadEquipment();
+          } catch (_) {}
+        });
+
+        const plusBtn = document.createElement("button");
+        plusBtn.type = "button";
+        plusBtn.className = "btn btn-outline btn-sm";
+        plusBtn.textContent = "+1";
+        plusBtn.addEventListener("click", async () => {
+          try {
+            await db.collection("ba_equipment").doc(r.id).set({
+              quantity: qty + 1,
+              updatedBy: currentUser?.username || "user",
+              updatedAt: Date.now()
+            }, { merge: true });
+            loadEquipment();
+          } catch (_) {}
+        });
+
+        right.appendChild(minusBtn);
+        right.appendChild(plusBtn);
+        if (!isCoachView) {
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "btn btn-danger btn-sm";
+          delBtn.textContent = "Delete";
+          delBtn.addEventListener("click", async () => {
+            try {
+              await db.collection("ba_equipment").doc(r.id).delete();
+              loadEquipment();
+            } catch (_) {}
+          });
+          right.appendChild(delBtn);
+        }
+
+        card.appendChild(left);
+        card.appendChild(right);
+        listEl.appendChild(card);
+      });
+    };
+
+    if ($("addEquipmentForm")) {
+      $("addEquipmentForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const name = ($("eqItemNameInput")?.value || "").trim();
+        const quantity = Math.max(0, parseInt($("eqQtyInput")?.value || "0", 10));
+        const condition = $("eqConditionSelect")?.value || "good";
+        if (!name) return;
+        if (!db && !initFirebase()) {
+          if (statusEl) statusEl.textContent = "Firebase unavailable.";
+          return;
+        }
+        try {
+          await db.collection("ba_equipment").add({
+            name,
+            quantity,
+            condition,
+            updatedBy: currentUser?.username || "user",
+            createdAt: Date.now(),
+            updatedAt: Date.now()
+          });
+          if (statusEl) statusEl.textContent = `Saved ${name}.`;
+          if ($("eqItemNameInput")) $("eqItemNameInput").value = "";
+          loadEquipment();
+        } catch (_) {
+          if (statusEl) statusEl.textContent = "Could not save equipment.";
+        }
+      });
+    }
+
+    if ($("eqSearchInput")) $("eqSearchInput").addEventListener("input", loadEquipment);
+    await loadEquipment();
+  }
+
+  async function renderEventsModule(bodyEl, isCoachView) {
+    bodyEl.innerHTML = `
+      <div class="module-brand-strip"><img src="./logo.jpg" alt="Academy Logo" onerror="this.style.display='none'" /><span class="muted">Born Athletes • Schedule</span></div>
+      <div class="row"><h3>Training Schedule &amp; Events (<code>ba_events</code>)</h3><span id="eventsCountBadge" class="pill-role">0</span></div>
+      <p class="muted mt-1">Plan upcoming camps, trials, matches, or special training sessions.</p>
+      ${!isCoachView ? `
+        <form id="addEventForm" class="mt-3">
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="eventTitleInput">Event / Camp Title</label>
+              <input id="eventTitleInput" type="text" placeholder="Special Needs Athletics Camp" required />
+            </div>
+            <div class="field">
+              <label for="eventDateInput">Date</label>
+              <input id="eventDateInput" type="date" required />
+            </div>
+            <div class="field">
+              <label for="eventVenueInput">Venue / Ground</label>
+              <input id="eventVenueInput" type="text" placeholder="Academy Ground" />
+            </div>
+          </div>
+          <div class="row mt-3">
+            <button type="submit" class="btn btn-primary btn-sm">Add Event</button>
+            <button id="exportEventsCsvBtn" type="button" class="btn btn-outline btn-sm">Export Schedule CSV</button>
+          </div>
+          <p id="eventStatusMsg" class="status-text mt-2"></p>
+        </form>
+      ` : `
+        <div class="row mt-3">
+          <button id="exportEventsCsvBtn" type="button" class="btn btn-outline btn-sm">Export Schedule CSV</button>
+        </div>
+        <p id="eventStatusMsg" class="status-text mt-2"></p>
+      `}
+      <div id="eventsListEl" class="user-list mt-3"><p class="muted">Loading schedule...</p></div>
+    `;
+
+    const statusEl = $("eventStatusMsg");
+    const listEl = $("eventsListEl");
+
+    const loadEvents = async () => {
+      const rows = await fetchCollectionSafe("ba_events");
+      rows.sort((a, b) => String(a.dateStr || "").localeCompare(String(b.dateStr || "")));
+      if ($("eventsCountBadge")) $("eventsCountBadge").textContent = String(rows.length);
+
+      if ($("exportEventsCsvBtn")) {
+        $("exportEventsCsvBtn").onclick = () => {
+          const csvRows = rows.map((ev) => [
+            ev.title || "",
+            ev.dateStr || "",
+            ev.venue || "",
+            String(ev.status || "upcoming").toUpperCase()
+          ]);
+          downloadCsvFile("born_athletes_schedule.csv", ["Title", "Date", "Venue", "Status"], csvRows);
+        };
+      }
+
+      if (!listEl) return;
+      if (!rows.length) {
+        listEl.innerHTML = `<p class="muted">No events scheduled yet.</p>`;
+        return;
+      }
+
+      listEl.innerHTML = "";
+      rows.forEach((ev) => {
+        const isDone = String(ev.status || "").toLowerCase() === "completed";
+        const card = document.createElement("div");
+        card.className = "user-row-card";
+        const left = document.createElement("div");
+        left.innerHTML = `
+          <div class="row">
+            <strong>${escapeHtml(ev.title || "Event")}</strong>
+            <span class="pill-role ${isDone ? "" : "pill-active"}">${escapeHtml(isDone ? "COMPLETED" : "UPCOMING")}</span>
+          </div>
+          <div class="muted mt-1">Date: <strong>${escapeHtml(ev.dateStr || "-")}</strong>${ev.venue ? ` • Venue: ${escapeHtml(ev.venue)}` : ""}</div>
+        `;
+        card.appendChild(left);
+
+        if (!isCoachView) {
+          const doneBtn = document.createElement("button");
+          doneBtn.type = "button";
+          doneBtn.className = "btn btn-outline btn-sm";
+          doneBtn.textContent = isDone ? "Reopen" : "Mark Done";
+          doneBtn.addEventListener("click", async () => {
+            try {
+              await db.collection("ba_events").doc(ev.id).set({
+                status: isDone ? "upcoming" : "completed",
+                updatedAt: Date.now()
+              }, { merge: true });
+              loadEvents();
+            } catch (_) {}
+          });
+          card.appendChild(doneBtn);
+        }
+
+        listEl.appendChild(card);
+      });
+    };
+
+    if (!isCoachView && $("addEventForm")) {
+      $("addEventForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const title = ($("eventTitleInput")?.value || "").trim();
+        const dateStr = ($("eventDateInput")?.value || "").trim();
+        const venue = ($("eventVenueInput")?.value || "").trim();
+        if (!title || !dateStr) return;
+        if (!db && !initFirebase()) {
+          if (statusEl) statusEl.textContent = "Firebase unavailable.";
+          return;
+        }
+        try {
+          await db.collection("ba_events").add({
+            title,
+            dateStr,
+            venue,
+            status: "upcoming",
+            createdBy: currentUser?.username || "admin",
+            createdAt: Date.now()
+          });
+          if (statusEl) statusEl.textContent = `Added event: ${title}.`;
+          if ($("eventTitleInput")) $("eventTitleInput").value = "";
+          if ($("eventDateInput")) $("eventDateInput").value = "";
+          if ($("eventVenueInput")) $("eventVenueInput").value = "";
+          loadEvents();
+        } catch (_) {
+          if (statusEl) statusEl.textContent = "Failed to add event.";
+        }
+      });
+    }
+
+    await loadEvents();
+  }
+
+  async function renderLeaveModule(bodyEl, isCoachView) {
+    const uname = String(currentUser?.username || "").toLowerCase();
+    bodyEl.innerHTML = `
+      <div class="module-brand-strip"><img src="./logo.jpg" alt="Academy Logo" onerror="this.style.display='none'" /><span class="muted">Born Athletes • Leave Requests</span></div>
+      <div class="row"><h3>Leave &amp; Shift Requests (<code>ba_leave_requests</code>)</h3><span id="leaveCountBadge" class="pill-role">0</span></div>
+      <p class="muted mt-1">${isCoachView ? "Submit leave or day-off requests and track approval status." : "Review and approve or reject coach leave requests."}</p>
+      ${isCoachView ? `
+        <form id="leaveRequestForm" class="mt-3">
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="leaveDateInput">Leave Date</label>
+              <input id="leaveDateInput" type="date" required />
+            </div>
+            <div class="field">
+              <label for="leaveReasonInput">Reason</label>
+              <input id="leaveReasonInput" type="text" placeholder="Personal / Medical / Camp" required />
+            </div>
+          </div>
+          <div class="row mt-3">
+            <button type="submit" class="btn btn-primary btn-sm">Submit Leave Request</button>
+          </div>
+          <p id="leaveStatusMsg" class="status-text mt-2"></p>
+        </form>
+      ` : `<p id="leaveStatusMsg" class="status-text mt-2"></p>`}
+      <div id="leaveListEl" class="user-list mt-3"><p class="muted">Loading leave requests...</p></div>
+    `;
+
+    const statusEl = $("leaveStatusMsg");
+    const listEl = $("leaveListEl");
+
+    const loadLeaves = async () => {
+      const rows = await fetchCollectionSafe("ba_leave_requests");
+      const scoped = isCoachView
+        ? rows.filter((r) => String(r.username || "").toLowerCase() === uname)
+        : rows;
+      scoped.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+      if ($("leaveCountBadge")) $("leaveCountBadge").textContent = String(scoped.length);
+
+      if (!listEl) return;
+      if (!scoped.length) {
+        listEl.innerHTML = `<p class="muted">No leave requests found.</p>`;
+        return;
+      }
+
+      listEl.innerHTML = "";
+      scoped.forEach((lr) => {
+        const st = String(lr.status || "pending").toLowerCase();
+        const card = document.createElement("div");
+        card.className = "user-row-card";
+        const left = document.createElement("div");
+        left.innerHTML = `
+          <div class="row">
+            <strong>${escapeHtml(lr.coachName || lr.username || "Coach")}</strong>
+            <span class="pill-role ${st === "approved" ? "pill-active" : st === "rejected" ? "pill-inactive" : ""}">${escapeHtml(st.toUpperCase())}</span>
+          </div>
+          <div class="muted mt-1">Date: <strong>${escapeHtml(lr.dateStr || "-")}</strong> • Reason: ${escapeHtml(lr.reason || "-")}</div>
+        `;
+        card.appendChild(left);
+
+        if (!isCoachView) {
+          const right = document.createElement("div");
+          right.className = "row";
+
+          const appBtn = document.createElement("button");
+          appBtn.type = "button";
+          appBtn.className = "btn btn-primary btn-sm";
+          appBtn.textContent = "Approve";
+          appBtn.addEventListener("click", async () => {
+            try {
+              await db.collection("ba_leave_requests").doc(lr.id).set({ status: "approved", reviewedAt: Date.now() }, { merge: true });
+              loadLeaves();
+            } catch (_) {}
+          });
+
+          const rejBtn = document.createElement("button");
+          rejBtn.type = "button";
+          rejBtn.className = "btn btn-danger btn-sm";
+          rejBtn.textContent = "Reject";
+          rejBtn.addEventListener("click", async () => {
+            try {
+              await db.collection("ba_leave_requests").doc(lr.id).set({ status: "rejected", reviewedAt: Date.now() }, { merge: true });
+              loadLeaves();
+            } catch (_) {}
+          });
+
+          right.appendChild(appBtn);
+          right.appendChild(rejBtn);
+          card.appendChild(right);
+        }
+
+        listEl.appendChild(card);
+      });
+    };
+
+    if (isCoachView && $("leaveRequestForm")) {
+      $("leaveRequestForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const dateStr = ($("leaveDateInput")?.value || "").trim();
+        const reason = ($("leaveReasonInput")?.value || "").trim();
+        if (!dateStr || !reason) return;
+        if (!db && !initFirebase()) {
+          if (statusEl) statusEl.textContent = "Firebase unavailable.";
+          return;
+        }
+        try {
+          await db.collection("ba_leave_requests").add({
+            username: uname,
+            coachName: currentUser?.name || uname,
+            dateStr,
+            reason,
+            status: "pending",
+            createdAt: Date.now()
+          });
+          if (statusEl) statusEl.textContent = "Leave request submitted.";
+          if ($("leaveDateInput")) $("leaveDateInput").value = "";
+          if ($("leaveReasonInput")) $("leaveReasonInput").value = "";
+          loadLeaves();
+        } catch (_) {
+          if (statusEl) statusEl.textContent = "Failed to submit leave request.";
+        }
+      });
+    }
+
+    await loadLeaves();
+  }
+
+
+  let __coachGeofenceTimer = null;
+  let __lastAutoFenceState = null;
+
+  function stopCoachGeofenceMonitor() {
+    if (__coachGeofenceTimer) {
+      clearInterval(__coachGeofenceTimer);
+      __coachGeofenceTimer = null;
+    }
+    __lastAutoFenceState = null;
+  }
+
+  async function evaluateCoach50mGeofenceOnce() {
+    if (!currentUser || String(currentUser.role || "").toLowerCase() !== "coach") return;
+    if (!navigator.geolocation || (!db && !initFirebase())) return;
+    const cfg = await fetchAcademyConfig();
+    if (!cfg || typeof cfg.centerLat !== "number" || typeof cfg.centerLng !== "number") return;
+    const fenceRadiusMeters = Number(cfg.radiusMeters || 50) || 50;
+    const coachId = String(currentUser.username || currentUser.id || "").toLowerCase();
+    const coachName = currentUser.name || coachId;
+
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const dist = haversineMeters(pos.coords.latitude, pos.coords.longitude, cfg.centerLat, cfg.centerLng);
+        const insideFence = dist <= fenceRadiusMeters;
+        const nextState = insideFence ? "IN" : "OUT";
+        if (__lastAutoFenceState === null) {
+          __lastAutoFenceState = nextState;
+          return;
+        }
+        if (__lastAutoFenceState === "IN" && nextState === "OUT") {
+          __lastAutoFenceState = "OUT";
+          const nowTs = Date.now();
+          await db.collection("ba_attendance").add({
+            username: coachId,
+            coachName,
+            action: "check-out",
+            source: "auto-geofence-50m",
+            distanceMeters: Math.round(dist),
+            radiusMeters: fenceRadiusMeters,
+            timestamp: nowTs,
+            dateStr: new Date(nowTs).toISOString().slice(0, 10)
+          });
+          await db.collection("ba_config").doc("academy").set({
+            coachCheckInStatus: {
+              ...(cfg.coachCheckInStatus || {}),
+              [coachId]: { checkedIn: false, autoOut: true, outAt: nowTs, distanceMeters: Math.round(dist) }
+            }
+          }, { merge: true });
+        } else if (__lastAutoFenceState === "OUT" && nextState === "IN") {
+          __lastAutoFenceState = "IN";
+          const nowTs = Date.now();
+          await db.collection("ba_attendance").add({
+            username: coachId,
+            coachName,
+            action: "check-in",
+            source: "auto-geofence-50m",
+            distanceMeters: Math.round(dist),
+            radiusMeters: fenceRadiusMeters,
+            timestamp: nowTs,
+            dateStr: new Date(nowTs).toISOString().slice(0, 10)
+          });
+        }
+      },
+      () => {},
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 }
+    );
+  }
+
+  function startCoachGeofenceMonitor() {
+    stopCoachGeofenceMonitor();
+    evaluateCoach50mGeofenceOnce();
+    __coachGeofenceTimer = setInterval(evaluateCoach50mGeofenceOnce, 20000);
+  }
+
+  async function renderCoachAddRemoveModule(bodyEl) {
+    bodyEl.innerHTML = `
+      <div class="module-brand-strip"><img src="./logo.jpg" alt="Academy Logo" onerror="this.style.display='none'" /><span class="muted">Born Athletes • Coach Add &amp; Remove</span></div>
+      <div class="row"><h3>Coach Add &amp; Remove (<code>ba_users</code>)</h3><span id="coachManageCountBadge" class="pill-role">0</span></div>
+      <p class="muted mt-1">Create coach ID &amp; password to add a coach, or remove existing coaches from the list below.</p>
+      <form id="coachManageForm" class="mt-3">
+        <div class="form-grid-2">
+          <div class="field"><label for="cmCoachIdInput">Coach ID</label><input id="cmCoachIdInput" type="text" placeholder="coach.rahul" required /></div>
+          <div class="field"><label for="cmCoachNameInput">Coach Name</label><input id="cmCoachNameInput" type="text" placeholder="Rahul Sharma" required /></div>
+          <div class="field"><label for="cmCoachPassInput">Coach Password</label><input id="cmCoachPassInput" type="text" placeholder="coach123" required /></div>
+        </div>
+        <div class="row mt-3"><button type="submit" class="btn btn-primary btn-sm">Add Coach</button></div>
+        <p id="cmStatusMsg" class="status-text mt-2"></p>
+      </form>
+      <div id="cmCoachList" class="user-list mt-3"><p class="muted">Loading coaches...</p></div>
+    `;
+
+    const loadCoaches = async () => {
+      const users = await fetchCollectionSafe("ba_users");
+      const coaches = users.filter((u) => String(u.role || "").toLowerCase() === "coach");
+      if ($("coachManageCountBadge")) $("coachManageCountBadge").textContent = String(coaches.length);
+      const listEl = $("cmCoachList");
+      if (!listEl) return;
+      if (!coaches.length) {
+        listEl.innerHTML = `<p class="muted">No coaches added yet.</p>`;
+        return;
+      }
+      listEl.innerHTML = "";
+      coaches.forEach((c) => {
+        const uname = String(c.username || c.id || "").toLowerCase();
+        const card = document.createElement("div");
+        card.className = "user-row-card";
+        card.innerHTML = `<div><strong>${escapeHtml(c.name || uname)}</strong><div class="muted">ID: <code>${escapeHtml(uname)}</code> • Pass: <code>${escapeHtml(String(c.password || ""))}</code></div></div>`;
+        const rmBtn = document.createElement("button");
+        rmBtn.type = "button";
+        rmBtn.className = "btn btn-danger btn-sm";
+        rmBtn.textContent = "Remove";
+        rmBtn.addEventListener("click", async () => {
+          await db.collection("ba_users").doc(uname).delete();
+          if ($("cmStatusMsg")) $("cmStatusMsg").textContent = `Removed ${uname}.`;
+          loadCoaches();
+        });
+        card.appendChild(rmBtn);
+        listEl.appendChild(card);
+      });
+    };
+
+    $("coachManageForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const rawId = ($("cmCoachIdInput")?.value || "").trim().toLowerCase();
+      const coachName = ($("cmCoachNameInput")?.value || "").trim();
+      const pass = ($("cmCoachPassInput")?.value || "").trim();
+      const normalizedId = rawId.startsWith("coach.") ? rawId : `coach.${rawId}`;
+      if (!/^coach\.[a-z0-9_.-]+$/i.test(normalizedId) || !coachName || pass.length < 4) return;
+      if (!db && !initFirebase()) return;
+      await db.collection("ba_users").doc(normalizedId).set({
+        username: normalizedId,
+        name: coachName,
+        academyName: "Born Athletes Sports Academy For Special Needs Children",
+        role: "coach",
+        password: pass,
+        active: true,
+        updatedAt: Date.now()
+      }, { merge: true });
+      if ($("cmStatusMsg")) $("cmStatusMsg").textContent = `Added ${normalizedId} with password.`;
+      $("coachManageForm").reset();
+      loadCoaches();
+    });
+
+    await loadCoaches();
+  }
+
+  async function renderStudentPickupDropModule(bodyEl, isCoachView) {
+    const uname = String(currentUser?.username || "admin").toLowerCase();
+    bodyEl.innerHTML = `
+      <div class="module-brand-strip"><img src="./logo.jpg" alt="Academy Logo" onerror="this.style.display='none'" /><span class="muted">Born Athletes • Student Pickup, Out &amp; Early Drop Log</span></div>
+      <div class="row"><h3>Student Pickup, Out &amp; Early Drop Timing (<code>ba_student_handover_logs</code>)</h3><span id="pdCountBadge" class="pill-role">0</span></div>
+      <p class="muted mt-1">Record which coach picked up which student and at what time, when checked out / dropped early, and why.</p>
+      <form id="pickupDropForm" class="mt-3">
+        <div class="form-grid-2">
+          <div class="field"><label for="pdStudentSelect">Student</label><select id="pdStudentSelect" required><option value="">Select student...</option></select></div>
+          <div class="field"><label for="pdCoachSelect">Coach</label><select id="pdCoachSelect" required><option value="">Select coach...</option></select></div>
+          <div class="field">
+            <label for="pdEventTypeSelect">Timing Event</label>
+            <select id="pdEventTypeSelect">
+              <option value="PICKUP">Picked Up By Coach (Time)</option>
+              <option value="OUT">Session / Day Out (Time)</option>
+              <option value="EARLY_DROP">Left / Dropped Half-Time / Early (Time)</option>
+            </select>
+          </div>
+          <div class="field"><label for="pdReasonInput">Notes / Reason (if Early Drop)</label><input id="pdReasonInput" type="text" placeholder="Picked up early by parent / fatigue" /></div>
+        </div>
+        <div class="row mt-3"><button type="submit" class="btn btn-primary btn-sm">Log Timing</button></div>
+        <p id="pdStatusMsg" class="status-text mt-2"></p>
+      </form>
+      <div id="pdLogsList" class="user-list mt-3"><p class="muted">Loading pickup &amp; drop logs...</p></div>
+    `;
+
+    const [students, users] = await Promise.all([
+      fetchCollectionSafe("ba_students"),
+      fetchCollectionSafe("ba_users")
+    ]);
+    const stSel = $("pdStudentSelect");
+    if (stSel) {
+      stSel.innerHTML = `<option value="">Select student...</option>` + students
+        .map((s) => `<option value="${escapeHtml(s.name || s.id)}">${escapeHtml(s.name || s.id)}</option>`)
+        .join("");
+    }
+    const coSel = $("pdCoachSelect");
+    if (coSel) {
+      const coaches = users.filter((u) => String(u.role || "").toLowerCase() === "coach");
+      coSel.innerHTML = `<option value="">Select coach...</option>` + coaches
+        .map((c) => {
+          const cid = String(c.username || c.id || "").toLowerCase();
+          return `<option value="${escapeHtml(cid)}">${escapeHtml(c.name || cid)} (${escapeHtml(cid)})</option>`;
+        })
+        .join("");
+      if (isCoachView && uname) coSel.value = uname;
+    }
+
+    const loadPdLogs = async () => {
+      const rows = await fetchCollectionSafe("ba_student_handover_logs");
+      const scoped = isCoachView
+        ? rows.filter((r) => String(r.coachId || "").toLowerCase() === uname)
+        : rows;
+      scoped.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+      if ($("pdCountBadge")) $("pdCountBadge").textContent = String(scoped.length);
+      const listEl = $("pdLogsList");
+      if (!listEl) return;
+      if (!scoped.length) {
+        listEl.innerHTML = `<p class="muted">No student pickup or drop timing logs yet.</p>`;
+        return;
+      }
+      listEl.innerHTML = "";
+      scoped.slice(0, 30).forEach((r) => {
+        const ev = String(r.eventType || "PICKUP").toUpperCase();
+        const tmStr = r.createdAt ? new Date(Number(r.createdAt)).toLocaleTimeString() : "-";
+        const dtStr = r.createdAt ? new Date(Number(r.createdAt)).toLocaleDateString() : "";
+        const card = document.createElement("div");
+        card.className = "user-row-card";
+        card.innerHTML = `
+          <div>
+            <div class="row">
+              <strong>${escapeHtml(r.studentName || "Student")}</strong>
+              <span class="pill-role ${ev === "EARLY_DROP" ? "pill-inactive" : "pill-active"}">${escapeHtml(ev === "EARLY_DROP" ? "DROPPED EARLY" : ev === "OUT" ? "OUT TIME" : "PICKED UP")}</span>
+            </div>
+            <div class="muted mt-1">Coach: <strong>${escapeHtml(r.coachName || r.coachId || "Coach")}</strong> • Time: <strong>${escapeHtml(tmStr)}</strong> (${escapeHtml(dtStr)})${r.notes ? ` • ${escapeHtml(r.notes)}` : ""}</div>
+          </div>
+        `;
+        listEl.appendChild(card);
+      });
+    };
+
+    $("pickupDropForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const studentName = ($("pdStudentSelect")?.value || "").trim();
+      const coachId = ($("pdCoachSelect")?.value || "").trim().toLowerCase();
+      const eventType = $("pdEventTypeSelect")?.value || "PICKUP";
+      const notes = ($("pdReasonInput")?.value || "").trim();
+      if (!studentName || !coachId || (!db && !initFirebase())) return;
+      const matched = users.find((u) => String(u.username || u.id || "").toLowerCase() === coachId);
+      const nowTs = Date.now();
+      await db.collection("ba_student_handover_logs").add({
+        studentName,
+        coachId,
+        coachName: matched?.name || coachId,
+        eventType,
+        droppedEarly: eventType === "EARLY_DROP",
+        notes,
+        createdAt: nowTs
+      });
+      if ($("pdStatusMsg")) $("pdStatusMsg").textContent = `Logged ${eventType} for ${studentName} at ${new Date(nowTs).toLocaleTimeString()}.`;
+      if ($("pdReasonInput")) $("pdReasonInput").value = "";
+      await loadPdLogs();
+    });
+
+    await loadPdLogs();
+  }
+
+  function openFeaturePreview(role, iconItem) {
+    activeRoleView = role;
+    if ($("featureRoleBadge")) $("featureRoleBadge").textContent = `${role.toUpperCase()} • ${iconItem.id}`;
+    if ($("featureTitle")) $("featureTitle").textContent = `${iconItem.emoji} ${iconItem.label}`;
+    if ($("featureSubtitle")) $("featureSubtitle").textContent = `Signed in as ${currentUser?.username || role}`;
+    const bodyEl = $("featureBody");
+    if (!bodyEl) {
+      showScreen("featureScreen");
+      return;
+    }
+
+    if (role === "admin" && iconItem.id === "adminUsers") {
+      renderUsersModule(bodyEl);
+    } else if (role === "admin" && iconItem.id === "adminLocation") {
+      renderLocationModule(bodyEl);
+    } else if (role === "admin" && iconItem.id === "adminAttendance") {
+      renderAdminAttendanceModule(bodyEl);
+    } else if (role === "admin" && iconItem.id === "adminSessions") {
+      renderSessionsModule(bodyEl, false);
+    } else if (role === "admin" && iconItem.id === "adminCoachAddRemove") {
+      renderCoachAddRemoveModule(bodyEl);
+    } else if (role === "admin" && iconItem.id === "adminStudentPickupDrop") {
+      renderStudentPickupDropModule(bodyEl, false);
+    } else if (role === "coach" && iconItem.id === "coachStudentPickupDrop") {
+      renderStudentPickupDropModule(bodyEl, true);
+    } else if (role === "admin" && iconItem.id === "adminCoachList") {
+      renderAdminCoachListModule(bodyEl);
+    } else if (role === "admin" && iconItem.id === "adminStudentList") {
+      renderStudentsModule(bodyEl, false);
+    } else if (role === "admin" && iconItem.id === "adminFees") {
+      renderFeesModule(bodyEl);
+    } else if (role === "admin" && iconItem.id === "adminEquipment") {
+      renderEquipmentModule(bodyEl, false);
+    } else if (role === "admin" && iconItem.id === "adminEvents") {
+      renderEventsModule(bodyEl, false);
+    } else if (role === "admin" && iconItem.id === "adminLeave") {
+      renderLeaveModule(bodyEl, false);
+    } else if (role === "coach" && iconItem.id === "coachEquipment") {
+      renderEquipmentModule(bodyEl, true);
+    } else if (role === "coach" && iconItem.id === "coachEvents") {
+      renderEventsModule(bodyEl, true);
+    } else if (role === "coach" && iconItem.id === "coachLeave") {
+      renderLeaveModule(bodyEl, true);
+    } else if (role === "admin" && iconItem.id === "adminHistory") {
+      renderHistoryModule(bodyEl, false);
+    } else if (role === "admin" && iconItem.id === "adminAlerts") {
+      renderAdminAlertsModule(bodyEl);
+    } else if (role === "coach" && iconItem.id === "coachCheckIn") {
+      renderCoachCheckInModule(bodyEl);
+    } else if (role === "coach" && iconItem.id === "coachSessions") {
+      renderSessionsModule(bodyEl, true);
+    } else if (role === "coach" && iconItem.id === "coachStudents") {
+      renderStudentsModule(bodyEl, true);
+    } else if (role === "coach" && iconItem.id === "coachHandover") {
+      renderCoachHandoverModule(bodyEl);
+    } else if (role === "coach" && iconItem.id === "coachHistory") {
+      renderHistoryModule(bodyEl, true);
+    } else {
+      bodyEl.innerHTML = `<p class="muted"><strong>${escapeHtml(iconItem.label)}</strong> module is ready.</p>`;
+    }
+
+    showScreen("featureScreen");
+  }
+
+  function openIconModal(role, pageIdx, slotIdx) {
+    const layout = getLayout(role);
+    const target = layout.pages[pageIdx]?.[slotIdx];
+    if (!target) return;
+    editingTarget = { role, pageIdx, slotIdx };
+    if ($("iconLabelInput")) $("iconLabelInput").value = target.label;
+    if ($("iconEmojiInput")) $("iconEmojiInput").value = target.emoji;
+    if ($("iconColorInput")) $("iconColorInput").value = target.color || "#0f766e";
+    if ($("iconEditorModal")) $("iconEditorModal").classList.remove("hidden");
+  }
+
+  function closeIconModal() {
+    editingTarget = null;
+    if ($("iconEditorModal")) $("iconEditorModal").classList.add("hidden");
+  }
+
+  function setPage(role, nextPage) {
+    const layout = getLayout(role);
+    const maxPage = Math.max(0, layout.pages.length - 1);
+    const clamped = Math.max(0, Math.min(maxPage, nextPage));
+    currentPage[role] = clamped;
+    const track = role === "admin" ? $("adminPagesTrack") : $("coachPagesTrack");
+    const dotsWrap = role === "admin" ? $("adminPageDots") : $("coachPageDots");
+    if (track) {
+      track.style.transform = `translateX(-${clamped * 100}%)`;
+    }
+    if (dotsWrap) {
+      Array.from(dotsWrap.children).forEach((dot, i) => {
+        dot.classList.toggle("active", i === clamped);
+      });
+    }
+  }
+
+  function moveOrSwapItem(role, fromPage, fromSlot, toPage, toSlot) {
+    const layout = getLayout(role);
+    const slotCount = PAGE_SLOTS_BY_SIZE[layout.iconSize] || 9;
+
+    while (layout.pages.length <= toPage) {
+      layout.pages.push([]);
+    }
+
+    const sourceArr = layout.pages[fromPage];
+    if (!sourceArr || !sourceArr[fromSlot]) return;
+
+    let resolvedPage = toPage;
+    if (fromPage !== toPage && layout.pages[resolvedPage].length >= slotCount) {
+      layout.pages.push([]);
+      resolvedPage = layout.pages.length - 1;
+    }
+
+    const [item] = sourceArr.splice(fromSlot, 1);
+    const targetArr = layout.pages[resolvedPage];
+    const insertAt = Math.min(targetArr.length, Math.max(0, toSlot));
+    targetArr.splice(insertAt, 0, item);
+
+    saveLayout(role, layout, -1);
+    currentPage[role] = Math.min(resolvedPage, layout.pages.length - 1);
+    renderLauncher(role);
+  }
+
+  function removeCurrentEmptyPage(role) {
+    const layout = getLayout(role);
+    const pIdx = currentPage[role] || 0;
+    const pageItems = layout.pages[pIdx] || [];
+    if (pIdx === 0 || pageItems.length > 0) return;
+
+    const trash = getTrash(role);
+    trash.unshift({ type: "page", pageNumber: pIdx + 1, deletedAt: Date.now() });
+    saveTrash(role, trash);
+
+    layout.pages.splice(pIdx, 1);
+    saveLayout(role, layout, -1);
+    currentPage[role] = Math.max(0, pIdx - 1);
+    renderLauncher(role);
+  }
+
+  function startTouchDrag(e, role, pageIdx, slotIdx, item) {
+    if (!editMode[role]) return;
+    if (e.touches && e.touches.length > 1) return;
+    const touch = e.touches ? e.touches[0] : e;
+    const ghost = $("dragGhost");
+    if (ghost) {
+      ghost.innerHTML = `<div class="app-circle-icon" style="--circle-bg:${item.color || "#0f766e"}">${item.emoji}</div><div class="app-circle-label">${item.label}</div>`;
+      ghost.style.left = `${touch.clientX}px`;
+      ghost.style.top = `${touch.clientY}px`;
+      ghost.classList.remove("hidden");
+    }
+
+    dragState = {
+      role,
+      fromPage: pageIdx,
+      fromSlot: slotIdx,
+      startX: touch.clientX,
+      startY: touch.clientY,
+      moved: false,
+      item
+    };
+  }
+
+  function moveTouchDrag(e) {
+    if (!dragState) return;
+    const touch = e.touches ? e.touches[0] : e;
+    const dx = Math.abs(touch.clientX - dragState.startX);
+    const dy = Math.abs(touch.clientY - dragState.startY);
+    if (dx > 6 || dy > 6) {
+      dragState.moved = true;
+    }
+    if (e.cancelable) e.preventDefault();
+
+    const ghost = $("dragGhost");
+    if (ghost) {
+      ghost.style.left = `${touch.clientX}px`;
+      ghost.style.top = `${touch.clientY}px`;
+    }
+
+    document.querySelectorAll(".phone-app-slot.drag-over").forEach((el) => el.classList.remove("drag-over"));
+    const targetEl = document.elementFromPoint(touch.clientX, touch.clientY)?.closest("[data-drop-page]");
+    if (targetEl) {
+      targetEl.classList.add("drag-over");
+    }
+  }
+
+  function endTouchDrag(e) {
+    if (!dragState) return;
+    const touch = (e.changedTouches && e.changedTouches[0]) || e.touches?.[0];
+    const ghost = $("dragGhost");
+    if (ghost) ghost.classList.add("hidden");
+
+    document.querySelectorAll(".phone-app-slot.drag-over").forEach((el) => el.classList.remove("drag-over"));
+
+    const state = dragState;
+    dragState = null;
+
+    if (!state.moved) {
+      openIconModal(state.role, state.fromPage, state.fromSlot);
+      return;
+    }
+
+    if (touch) {
+      const dropEl = document.elementFromPoint(touch.clientX, touch.clientY)?.closest("[data-drop-page]");
+      if (dropEl) {
+        const toPage = Number(dropEl.getAttribute("data-drop-page"));
+        const toSlot = Number(dropEl.getAttribute("data-drop-slot"));
+        if (!(toPage === state.fromPage && toSlot === state.fromSlot)) {
+          moveOrSwapItem(state.role, state.fromPage, state.fromSlot, toPage, toSlot);
+        }
+      } else {
+        const layout = getLayout(state.role);
+        const nextPageIdx = layout.pages.length;
+        moveOrSwapItem(state.role, state.fromPage, state.fromSlot, nextPageIdx, 0);
+      }
+    }
+  }
+
+  function bindSwipeViewport(viewportEl, role) {
+    if (!viewportEl || viewportEl.dataset.swipeBound === "1") return;
+    viewportEl.dataset.swipeBound = "1";
+    let startX = 0;
+    let startY = 0;
+
+    viewportEl.addEventListener("touchstart", (e) => {
+      if (dragState) return;
+      if (e.touches.length !== 1) return;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+    }, { passive: true });
+
+    viewportEl.addEventListener("touchend", (e) => {
+      if (dragState) return;
+      if (!e.changedTouches.length) return;
+      const dx = e.changedTouches[0].clientX - startX;
+      const dy = e.changedTouches[0].clientY - startY;
+      if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        if (dx < 0) setPage(role, currentPage[role] + 1);
+        else setPage(role, currentPage[role] - 1);
+      }
+    }, { passive: true });
+  }
+
+  function renderLauncher(role) {
+    const track = role === "admin" ? $("adminPagesTrack") : $("coachPagesTrack");
+    const dotsWrap = role === "admin" ? $("adminPageDots") : $("coachPageDots");
+    const editBar = role === "admin" ? $("adminEditBar") : $("coachEditBar");
+    const editBtn = role === "admin" ? $("adminEditIconsBtn") : $("coachEditIconsBtn");
+    const sizeSelect = role === "admin" ? $("adminIconSizeSelect") : $("coachIconSizeSelect");
+    const removeEmptyBtn = role === "admin" ? $("adminRemoveEmptyPageBtn") : $("coachRemoveEmptyPageBtn");
+    const viewport = role === "admin" ? $("adminPagesViewport") : $("coachPagesViewport");
+    if (!track) return;
+
+    updateTrashBadge(role);
+    const layout = getLayout(role);
+    const isEditing = !!editMode[role];
+    const slotCount = PAGE_SLOTS_BY_SIZE[layout.iconSize] || 9;
+
+    if (editBar) {
+      if (isEditing) editBar.classList.remove("hidden");
+      else editBar.classList.add("hidden");
+    }
+    if (editBtn) {
+      editBtn.textContent = isEditing ? "Done" : "Edit Icons";
+    }
+    if (sizeSelect) {
+      sizeSelect.value = layout.iconSize;
+    }
+
+    const activePageIdx = Math.min(currentPage[role] || 0, layout.pages.length - 1);
+    const activePageItems = layout.pages[activePageIdx] || [];
+    if (removeEmptyBtn) {
+      const canRemove = isEditing && activePageIdx > 0 && activePageItems.length === 0;
+      removeEmptyBtn.classList.toggle("hidden", !canRemove);
+    }
+
+    bindSwipeViewport(viewport, role);
+    track.innerHTML = "";
+
+    layout.pages.forEach((pageItems, pIdx) => {
+      const pageEl = document.createElement("div");
+      pageEl.className = `launcher-page size-${layout.iconSize}`;
+
+      for (let sIdx = 0; sIdx < slotCount; sIdx += 1) {
+        const item = pageItems[sIdx];
+        const slotEl = document.createElement("div");
+        slotEl.setAttribute("data-drop-page", String(pIdx));
+        slotEl.setAttribute("data-drop-slot", String(sIdx));
+
+        if (item) {
+          slotEl.className = `phone-app-slot ${isEditing ? "editing-wobble" : ""}`;
+          const circle = document.createElement("div");
+          circle.className = "app-circle-icon";
+          circle.style.setProperty("--circle-bg", item.color || "#0f766e");
+          circle.textContent = item.emoji;
+
+          const label = document.createElement("div");
+          label.className = "app-circle-label";
+          label.textContent = item.label;
+
+          slotEl.appendChild(circle);
+          slotEl.appendChild(label);
+
+          if (isEditing) {
+            slotEl.addEventListener("touchstart", (e) => startTouchDrag(e, role, pIdx, sIdx, item), { passive: false });
+            slotEl.addEventListener("click", () => openIconModal(role, pIdx, sIdx));
+          } else {
+            slotEl.addEventListener("click", () => openFeaturePreview(role, item));
+          }
+        } else {
+          slotEl.className = "phone-app-slot empty-slot";
+        }
+
+        pageEl.appendChild(slotEl);
+      }
+
+      track.appendChild(pageEl);
+    });
+
+    if (dotsWrap) {
+      dotsWrap.innerHTML = "";
+      layout.pages.forEach((_, pIdx) => {
+        const dot = document.createElement("button");
+        dot.type = "button";
+        dot.className = `page-dot ${pIdx === activePageIdx ? "active" : ""}`;
+        dot.setAttribute("aria-label", `Page ${pIdx + 1}`);
+        dot.addEventListener("click", () => setPage(role, pIdx));
+        dotsWrap.appendChild(dot);
+      });
+    }
+
+    setPage(role, activePageIdx);
+  }
+
+  function enterRoleScreen(user) {
+    currentUser = user;
+    const role = String(user?.role || "").toLowerCase() === "admin" ? "admin" : "coach";
+    if (role === "admin") {
+      activeRoleView = "admin";
+      stopCoachGeofenceMonitor();
+      if ($("adminUserLabel")) $("adminUserLabel").textContent = `Signed in: ${user.username}`;
+      showScreen("adminScreen");
+      try { renderLauncher("admin"); } catch (_) {}
+      try { refreshAdminAlertBadge(); } catch (_) {}
+    } else {
+      activeRoleView = "coach";
+      if ($("coachUserLabel")) $("coachUserLabel").textContent = `Signed in: ${user.username}`;
+      showScreen("coachScreen");
+      try { renderLauncher("coach"); } catch (_) {}
+      try { startCoachGeofenceMonitor(); } catch (_) {}
+    }
+  }
+
+  async function handleLogin(rawUser, rawPass, stayLoggedIn) {
+    const username = String(rawUser || "").trim().toLowerCase();
+    const password = String(rawPass || "").trim();
+    const statusEl = $("loginStatus");
+
+    if (!/^(admin|coach)\.[a-z0-9_.-]+$/i.test(username)) {
+      if (statusEl) statusEl.textContent = "ID must be admin.<name> or coach.<name>";
+      return;
+    }
+    if (!password) {
+      if (statusEl) statusEl.textContent = "Please enter password.";
+      return;
+    }
+
+    if (statusEl) statusEl.textContent = "Checking credentials...";
+
+    try {
+      if (!db && !initFirebase()) {
+        if (statusEl) statusEl.textContent = "Firebase unavailable.";
+        return;
+      }
+
+      if (username === "admin.bornathletes" && password === "admin123") {
+        const seededAdmin = await ensureDefaultAdmin();
+        ensureDefaultConfig();
+        const userData = seededAdmin || {
+          username: "admin.bornathletes",
+          name: "Born Athletes Admin",
+          academyName: "Born Athletes Sports Academy For Special Needs Children",
+          role: "admin",
+          password: "admin123",
+          active: true
+        };
+        if (userData.active === false) {
+          if (statusEl) statusEl.textContent = "Account is inactive.";
+          return;
+        }
+        if (stayLoggedIn) {
+          localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify({ username: userData.username }));
+        } else {
+          localStorage.removeItem(STORAGE_SESSION_KEY);
+        }
+        if (statusEl) statusEl.textContent = "";
+        enterRoleScreen(userData);
+        return;
+      }
+
+      const snap = await db.collection("ba_users").doc(username).get();
+      if (!snap.exists || String(snap.data().password || "").trim() !== password) {
+        if (statusEl) statusEl.textContent = "Invalid ID or password.";
+        return;
+      }
+
+      const userData = snap.data();
+      if (userData.active === false) {
+        if (statusEl) statusEl.textContent = "Account is inactive.";
+        return;
+      }
+      if (userData.role !== "admin" && userData.role !== "coach") {
+        if (statusEl) statusEl.textContent = "Only admin or coach login is allowed.";
+        return;
+      }
+
+      if (stayLoggedIn) {
+        localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify({ username: userData.username }));
+      } else {
+        localStorage.removeItem(STORAGE_SESSION_KEY);
+      }
+
+      if (statusEl) statusEl.textContent = "";
+      enterRoleScreen(userData);
+    } catch (_) {
+      if (statusEl) statusEl.textContent = "Firestore error: Check Firestore rules or connection.";
+    }
+  }
+
+  function logout() {
+    currentUser = null;
+    activeRoleView = null;
+    editMode = { admin: false, coach: false };
+    recentAttendanceCache = [];
+    stopCoachGeofenceMonitor();
+    localStorage.removeItem(STORAGE_SESSION_KEY);
+    if ($("loginPassword")) $("loginPassword").value = "";
+    if ($("loginStatus")) $("loginStatus").textContent = "";
+    showScreen("loginScreen");
+  }
+
+  function bindEvents() {
+    document.addEventListener("touchmove", moveTouchDrag, { passive: false });
+    document.addEventListener("touchend", endTouchDrag, { passive: false });
+    document.addEventListener("touchcancel", endTouchDrag, { passive: false });
+
+    if ($("goLoginBtn")) {
+      $("goLoginBtn").addEventListener("click", () => {
+        if ($("loginStatus")) $("loginStatus").textContent = "";
+        showScreen("loginScreen");
+      });
+    }
+
+    if ($("backToWelcomeBtn")) {
+      $("backToWelcomeBtn").addEventListener("click", () => {
+        showScreen("welcomeScreen");
+      });
+    }
+
+    if ($("togglePassBtn")) {
+      $("togglePassBtn").addEventListener("click", () => {
+        const input = $("loginPassword");
+        if (!input) return;
+        const isPass = input.type === "password";
+        input.type = isPass ? "text" : "password";
+        $("togglePassBtn").textContent = isPass ? "Hide" : "Show";
+      });
+    }
+
+    if ($("loginForm")) {
+      $("loginForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        handleLogin(
+          $("loginUsername") ? $("loginUsername").value : "",
+          $("loginPassword") ? $("loginPassword").value : "",
+          $("stayLoggedIn") ? $("stayLoggedIn").checked : false
+        );
+      });
+    }
+
+    if ($("adminEditIconsBtn")) {
+      $("adminEditIconsBtn").addEventListener("click", () => {
+        editMode.admin = !editMode.admin;
+        renderLauncher("admin");
+      });
+    }
+
+    if ($("coachEditIconsBtn")) {
+      $("coachEditIconsBtn").addEventListener("click", () => {
+        editMode.coach = !editMode.coach;
+        renderLauncher("coach");
+      });
+    }
+
+    if ($("adminIconSizeSelect")) {
+      $("adminIconSizeSelect").addEventListener("change", (e) => {
+        const layout = getLayout("admin");
+        layout.iconSize = e.target.value;
+        saveLayout("admin", layout, -1);
+        currentPage.admin = 0;
+        renderLauncher("admin");
+      });
+    }
+
+    if ($("coachIconSizeSelect")) {
+      $("coachIconSizeSelect").addEventListener("change", (e) => {
+        const layout = getLayout("coach");
+        layout.iconSize = e.target.value;
+        saveLayout("coach", layout, -1);
+        currentPage.coach = 0;
+        renderLauncher("coach");
+      });
+    }
+
+    if ($("adminRemoveEmptyPageBtn")) {
+      $("adminRemoveEmptyPageBtn").addEventListener("click", () => removeCurrentEmptyPage("admin"));
+    }
+
+    if ($("coachRemoveEmptyPageBtn")) {
+      $("coachRemoveEmptyPageBtn").addEventListener("click", () => removeCurrentEmptyPage("coach"));
+    }
+
+    if ($("adminAlertsCornerBtn")) {
+      $("adminAlertsCornerBtn").addEventListener("click", openAdminAlertsScreen);
+    }
+
+    if ($("adminTrashBtn")) {
+      $("adminTrashBtn").addEventListener("click", () => openTrashModal("admin"));
+    }
+
+    if ($("coachTrashBtn")) {
+      $("coachTrashBtn").addEventListener("click", () => openTrashModal("coach"));
+    }
+
+    if ($("closeTrashBtn")) {
+      $("closeTrashBtn").addEventListener("click", closeTrashModal);
+    }
+
+    if ($("adminResetIconsBtn")) {
+      $("adminResetIconsBtn").addEventListener("click", () => {
+        localStorage.removeItem(STORAGE_ADMIN_LAYOUT_KEY);
+        currentPage.admin = 0;
+        renderLauncher("admin");
+      });
+    }
+
+    if ($("coachResetIconsBtn")) {
+      $("coachResetIconsBtn").addEventListener("click", () => {
+        localStorage.removeItem(STORAGE_COACH_LAYOUT_KEY);
+        currentPage.coach = 0;
+        renderLauncher("coach");
+      });
+    }
+
+    if ($("saveIconEditBtn")) {
+      $("saveIconEditBtn").addEventListener("click", () => {
+        if (!editingTarget) return;
+        const { role, pageIdx, slotIdx } = editingTarget;
+        const layout = getLayout(role);
+        const target = layout.pages[pageIdx]?.[slotIdx];
+        if (!target) return;
+        const newLabel = ($("iconLabelInput")?.value || "").trim();
+        const newEmoji = ($("iconEmojiInput")?.value || "").trim();
+        const newColor = $("iconColorInput")?.value || "#0f766e";
+        if (newLabel) target.label = newLabel;
+        if (newEmoji) target.emoji = newEmoji;
+        target.color = newColor;
+        saveLayout(role, layout, -1);
+        closeIconModal();
+        renderLauncher(role);
+      });
+    }
+
+    if ($("cancelIconEditBtn")) {
+      $("cancelIconEditBtn").addEventListener("click", closeIconModal);
+    }
+
+    if ($("featureBackBtn")) {
+      $("featureBackBtn").addEventListener("click", () => {
+        if (activeRoleView === "coach") showScreen("coachScreen");
+        else showScreen("adminScreen");
+      });
+    }
+
+    if ($("adminLogoutBtn")) $("adminLogoutBtn").addEventListener("click", logout);
+    if ($("coachLogoutBtn")) $("coachLogoutBtn").addEventListener("click", logout);
+  }
+
+  document.addEventListener("click", (e) => {
+    const goBtn = e.target && e.target.closest ? e.target.closest("#goLoginBtn") : null;
+    if (goBtn) {
+      e.preventDefault();
+      if ($("loginStatus")) $("loginStatus").textContent = "";
+      showScreen("loginScreen");
+    }
+  });
+
+  window.addEventListener("error", () => {
+    try {
+      const map = resolveScreensMap();
+      const visible = Object.entries(map).find(([, el]) => el && !el.classList.contains("hidden"));
+      if (!visible && map.welcomeScreen) {
+        applyScreenVisibility("welcomeScreen");
+      }
+    } catch (_) {}
+  });
+
+  (async () => {
+    bindEvents();
+    showScreen("welcomeScreen");
+    if (!initFirebase()) return;
+    await ensureDefaultAdmin();
+    await ensureDefaultConfig();
+
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_SESSION_KEY) || "null");
+      if (saved && saved.username) {
+        const snap = await db.collection("ba_users").doc(saved.username).get();
+        if (snap.exists && snap.data().active !== false && (snap.data().role === "admin" || snap.data().role === "coach")) {
+          enterRoleScreen(snap.data());
+        }
+      }
+    } catch (_) {}
+  })();
+})();

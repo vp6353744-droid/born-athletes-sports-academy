@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f766e" />
+  <title>Born Athletes Sports Academy For Special Needs Children</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+</head>
+<body>
+  <main id="appRoot" class="wrap">
+    <!-- Welcome Screen -->
+    <section id="welcomeScreen" class="card">
+      <div class="badge">Step 7 • Academy Modules (v1.0.72)</div>
+      <div class="brand-logo-row"><img src="./logo.jpg" alt="Born Athletes Sports Academy Logo" class="brand-logo-img" onerror="this.style.display='none'" /><h1 class="mt-2">Welcome to Born Athletes Sports Academy For Special Needs Children</h1></div>
+      <p class="muted mt-2">Clean step-by-step build with fresh Firestore collections (<code>ba_*</code>).</p>
+      <div class="row mt-4">
+        <button id="goLoginBtn" type="button" class="btn btn-primary">Continue to Login</button>
+      </div>
+    </section>
+
+    <!-- Login Screen -->
+    <section id="loginScreen" class="card hidden">
+      <div class="row-between">
+        <h2>Login</h2>
+        <button id="backToWelcomeBtn" type="button" class="btn btn-outline btn-sm">Back</button>
+      </div>
+      <form id="loginForm" class="mt-3">
+        <div class="field">
+          <label for="loginUsername">User ID (admin.&lt;name&gt; or coach.&lt;name&gt;)</label>
+          <input id="loginUsername" type="text" autocomplete="username" placeholder="admin.bornathletes" required />
+        </div>
+        <div class="field">
+          <label for="loginPassword">Password</label>
+          <div class="row">
+            <input id="loginPassword" type="password" autocomplete="current-password" placeholder="••••••" required />
+            <button id="togglePassBtn" type="button" class="btn btn-outline btn-sm">Show</button>
+          </div>
+        </div>
+        <label class="checkbox-row mt-2">
+          <input id="stayLoggedIn" type="checkbox" checked />
+          <span>Stay logged in</span>
+        </label>
+        <div class="row mt-4">
+          <button id="loginBtn" type="submit" class="btn btn-primary">Login</button>
+        </div>
+        <p id="loginStatus" class="status-text mt-3"></p>
+      </form>
+    </section>
+
+    <!-- Admin Launcher Screen -->
+    <section id="adminScreen" class="card launcher-shell hidden">
+      <div class="row-between">
+        <div>
+          <div class="row"><img src="./logo.jpg" alt="Academy Logo" class="brand-logo-sm" onerror="this.style.display='none'" /><div class="badge">ADMIN • v1.0.72</div></div>
+          <h2 class="mt-2">Born Athletes Sports Academy For Special Needs Children</h2>
+          <p id="adminUserLabel" class="muted mt-1"></p>
+        </div>
+        <div class="row">
+          <button id="adminAlertsCornerBtn" type="button" class="btn btn-outline btn-sm alert-corner-btn" title="Alerts">🔔 <span id="adminAlertBadgeCount" class="alert-count-pill">0</span></button>
+          <button id="adminTrashBtn" type="button" class="btn btn-outline btn-sm">Trash Bin (<span id="adminTrashCount">0</span>)</button>
+          <button id="adminEditIconsBtn" type="button" class="btn btn-outline btn-sm">Edit Icons</button>
+          <button id="adminLogoutBtn" type="button" class="btn btn-danger btn-sm">Logout</button>
+        </div>
+      </div>
+
+      <div id="adminEditBar" class="edit-bar hidden mt-3">
+        <div class="edit-controls-top">
+          <span class="muted">Drag icon to shift/move across pages (new page opens automatically when needed). Tap icon to customize label, emoji, or color.</span>
+          <div class="row">
+            <label for="adminIconSizeSelect" class="muted edit-label">Size:</label>
+            <select id="adminIconSizeSelect" class="size-select">
+              <option value="compact">Compact (4 cols)</option>
+              <option value="medium" selected>Medium (3 cols)</option>
+              <option value="large">Large (2 cols)</option>
+            </select>
+            <button id="adminRemoveEmptyPageBtn" type="button" class="btn btn-outline btn-sm hidden">Remove Empty Page</button>
+            <button id="adminResetIconsBtn" type="button" class="btn btn-outline btn-sm">Reset</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="adminPagesViewport" class="pages-viewport mt-3">
+        <div id="adminPagesTrack" class="pages-track"></div>
+      </div>
+      <div id="adminPageDots" class="page-dots mt-3"></div>
+    </section>
+
+    <!-- Coach Launcher Screen -->
+    <section id="coachScreen" class="card launcher-shell hidden">
+      <div class="row-between">
+        <div>
+          <div class="row"><img src="./logo.jpg" alt="Academy Logo" class="brand-logo-sm" onerror="this.style.display='none'" /><div class="badge">COACH • v1.0.72</div></div>
+          <h2 class="mt-2">Born Athletes Sports Academy For Special Needs Children</h2>
+          <p id="coachUserLabel" class="muted mt-1"></p>
+        </div>
+        <div class="row">
+          <button id="coachTrashBtn" type="button" class="btn btn-outline btn-sm">Trash Bin (<span id="coachTrashCount">0</span>)</button>
+          <button id="coachEditIconsBtn" type="button" class="btn btn-outline btn-sm">Edit Icons</button>
+          <button id="coachLogoutBtn" type="button" class="btn btn-danger btn-sm">Logout</button>
+        </div>
+      </div>
+
+      <div id="coachEditBar" class="edit-bar hidden mt-3">
+        <div class="edit-controls-top">
+          <span class="muted">Drag icon to shift/move across pages. Tap icon to customize label, emoji, or color.</span>
+          <div class="row">
+            <label for="coachIconSizeSelect" class="muted edit-label">Size:</label>
+            <select id="coachIconSizeSelect" class="size-select">
+              <option value="compact">Compact (4 cols)</option>
+              <option value="medium" selected>Medium (3 cols)</option>
+              <option value="large">Large (2 cols)</option>
+            </select>
+            <button id="coachRemoveEmptyPageBtn" type="button" class="btn btn-outline btn-sm hidden">Remove Empty Page</button>
+            <button id="coachResetIconsBtn" type="button" class="btn btn-outline btn-sm">Reset</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="coachPagesViewport" class="pages-viewport mt-3">
+        <div id="coachPagesTrack" class="pages-track"></div>
+      </div>
+      <div id="coachPageDots" class="page-dots mt-3"></div>
+    </section>
+
+    <!-- Feature Screen (Modules Plug Here) -->
+    <section id="featureScreen" class="card hidden">
+      <div class="row-between">
+        <div>
+          <div class="row"><img src="./logo.jpg" alt="Academy Logo" class="brand-logo-sm" onerror="this.style.display='none'" /><div class="badge" id="featureRoleBadge">MODULE</div></div>
+          <h2 id="featureTitle" class="mt-2">Feature</h2>
+          <p id="featureSubtitle" class="muted mt-1"></p>
+        </div>
+        <button id="featureBackBtn" type="button" class="btn btn-outline btn-sm">Back to Launcher</button>
+      </div>
+      <div id="featureBody" class="feature-box mt-4"></div>
+    </section>
+
+    <!-- Trash Bin Modal -->
+    <div id="trashModal" class="modal-backdrop hidden">
+      <div class="card modal-card">
+        <div class="row-between">
+          <h3>Trash Bin (Restore Removed Pages)</h3>
+          <button id="closeTrashBtn" type="button" class="btn btn-outline btn-sm">Close</button>
+        </div>
+        <p class="muted mt-1">Removed extra pages appear here and can be restored anytime.</p>
+        <div id="trashList" class="trash-list mt-3"></div>
+      </div>
+    </div>
+
+    <!-- Icon Customize Modal -->
+    <div id="iconEditorModal" class="modal-backdrop hidden">
+      <div class="card modal-card">
+        <h3>Customize Icon</h3>
+        <div class="field">
+          <label for="iconLabelInput">Label</label>
+          <input id="iconLabelInput" type="text" maxlength="28" />
+        </div>
+        <div class="field">
+          <label for="iconEmojiInput">Emoji</label>
+          <input id="iconEmojiInput" type="text" maxlength="6" />
+        </div>
+        <div class="field">
+          <label for="iconColorInput">Circle Badge Color</label>
+          <input id="iconColorInput" type="color" value="#0f766e" />
+        </div>
+        <div class="row mt-4">
+          <button id="saveIconEditBtn" type="button" class="btn btn-primary btn-sm">Save</button>
+          <button id="cancelIconEditBtn" type="button" class="btn btn-outline btn-sm">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Floating Touch Drag Ghost -->
+    <div id="dragGhost" class="drag-ghost hidden"></div>
+  </main>
+  <script src="./app.js"></script>
+
+  <script>
+    (function () {
+      function openLoginDirect() {
+        var w = document.getElementById("welcomeScreen");
+        var l = document.getElementById("loginScreen");
+        var a = document.getElementById("adminScreen");
+        var c = document.getElementById("coachScreen");
+        var f = document.getElementById("featureScreen");
+        if (w) { w.classList.add("hidden"); w.style.display = "none"; }
+        if (a) { a.classList.add("hidden"); a.style.display = "none"; }
+        if (c) { c.classList.add("hidden"); c.style.display = "none"; }
+        if (f) { f.classList.add("hidden"); f.style.display = "none"; }
+        if (l) { l.classList.remove("hidden"); l.style.display = "block"; }
+        try {
+          if (window.location.hash !== "#loginScreen") {
+            window.history.pushState({ baScreen: "loginScreen", baApp: true }, "", "#loginScreen");
+          }
+        } catch (_) {}
+      }
+      document.addEventListener("click", function (ev) {
+        var target = ev && ev.target;
+        var btn = target && target.closest ? target.closest("#goLoginBtn") : null;
+        if (btn) {
+          ev.preventDefault();
+          openLoginDirect();
+        }
+      }, true);
+    })();
+  </script>
+
+
+  <script>
+    (function () {
+      var lf = document.getElementById("loginForm");
+      if (lf) {
+        lf.addEventListener("submit", function (ev) {
+          ev.preventDefault();
+        });
+      }
+    })();
+  </script>
+
+</body>
+</html>
