@@ -1807,10 +1807,6 @@
       `}
       <div class="form-grid-2 mt-3">
         <div class="field">
-          <label for="studentSportFilterSelect">Filter by Sport</label>
-          <select id="studentSportFilterSelect"><option value="">All Sports</option></select>
-        </div>
-        <div class="field">
           <label for="studentCoachFilterSelect">Filter by Assigned Coach</label>
           <select id="studentCoachFilterSelect"><option value="">All Coaches</option></select>
         </div>
@@ -1828,13 +1824,6 @@
     const loadStudents = async () => {
       const rows = await fetchCollectionSafe("ba_students");
       if ($("studentsCountBadge")) $("studentsCountBadge").textContent = String(rows.length);
-      const sportSel = $("studentSportFilterSelect");
-      if (sportSel) {
-        const prevSport = sportSel.value;
-        const sports = Array.from(new Set(rows.map((s) => String(s.sport || "").trim()).filter(Boolean))).sort();
-        sportSel.innerHTML = `<option value="">All Sports</option>` + sports.map((sp) => `<option value="${escapeHtml(sp)}">${escapeHtml(sp)}</option>`).join("");
-        if (sports.includes(prevSport)) sportSel.value = prevSport;
-      }
       const coachSel = $("studentCoachFilterSelect");
       if (coachSel) {
         const prevCoach = coachSel.value;
@@ -1842,12 +1831,10 @@
         coachSel.innerHTML = `<option value="">All Coaches</option>` + coaches.map((co) => `<option value="${escapeHtml(co)}">${escapeHtml(co)}</option>`).join("");
         if (coaches.includes(prevCoach)) coachSel.value = prevCoach;
       }
-      const selectedSport = sportSel?.value || "";
       const selectedCoach = coachSel?.value || "";
       const q = String($("studentSearchInput")?.value || "").trim().toLowerCase();
       const filteredRows = rows
         .filter((st) => {
-          if (selectedSport && String(st.sport || "").trim() !== selectedSport) return false;
           if (selectedCoach && String(st.assignedCoach || "").trim().toLowerCase() !== selectedCoach) return false;
           if (!q) return true;
           const n = String(st.name || "").toLowerCase();
@@ -2018,12 +2005,10 @@
     };
 
     if ($("studentSearchInput")) $("studentSearchInput").addEventListener("input", loadStudents);
-    if ($("studentSportFilterSelect")) $("studentSportFilterSelect").addEventListener("change", loadStudents);
     if ($("studentCoachFilterSelect")) $("studentCoachFilterSelect").addEventListener("change", loadStudents);
     if ($("resetStudentFiltersBtn")) {
       $("resetStudentFiltersBtn").addEventListener("click", () => {
         if ($("studentSearchInput")) $("studentSearchInput").value = "";
-        if ($("studentSportFilterSelect")) $("studentSportFilterSelect").value = "";
         if ($("studentCoachFilterSelect")) $("studentCoachFilterSelect").value = "";
         loadStudents();
       });
