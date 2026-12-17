@@ -727,6 +727,47 @@
     loadCoachAttendanceLogs();
   }
 
+  function generateCoachCredentialsFromFullName(fullName, existingIds = []) {
+    const cleanParts = String(fullName || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9\s.-]/g, " ")
+      .split(/\s+/)
+      .filter(Boolean);
+
+    const firstName = (cleanParts[0] || "coach").replace(/[^a-z0-9]/g, "") || "coach";
+    const lastNameRaw = cleanParts.length > 1 ? cleanParts[cleanParts.length - 1] : cleanParts[0] || "coach";
+    const lastNameAlpha = lastNameRaw.replace(/[^a-z0-9]/g, "") || "coach";
+    const lastNameCap = lastNameAlpha.charAt(0).toUpperCase() + lastNameAlpha.slice(1);
+
+    const existingSet = new Set(existingIds.map((x) => String(x || "").trim().toLowerCase()));
+    let candidateId = `coach.${firstName}`;
+    if (existingSet.has(candidateId) && cleanParts.length > 1) {
+      const candidateWithInitial = `coach.${firstName}${lastNameAlpha.charAt(0)}`;
+      if (!existingSet.has(candidateWithInitial)) {
+        candidateId = candidateWithInitial;
+      } else {
+        let counter = 2;
+        while (existingSet.has(`${candidateId}${counter}`)) {
+          counter += 1;
+        }
+        candidateId = `${candidateId}${counter}`;
+      }
+    } else if (existingSet.has(candidateId)) {
+      let counter = 2;
+      while (existingSet.has(`${candidateId}${counter}`)) {
+        counter += 1;
+      }
+      candidateId = `${candidateId}${counter}`;
+    }
+
+    const generatedPassword = `${lastNameCap}@2007`;
+    return {
+      username: candidateId,
+      password: generatedPassword
+    };
+  }
+
   async function loadUsersList() {
     const listEl = $("usersListContainer");
     const statusEl = $("usersModuleStatus");
@@ -815,22 +856,18 @@
   function renderUsersModule(bodyEl) {
     bodyEl.innerHTML = `
       <h3>Admin &amp; Coach Accounts (<code>ba_users</code>)</h3>
-      <p class="muted mt-1">Create or update <strong>Admin</strong> (<code>admin.</code>) or <strong>Coach</strong> (<code>coach.</code>) accounts so they can log in.</p>
+      <p class="muted mt-1">For <strong>Coach</strong> accounts, just type <strong>Full Name</strong> (e.g. <code>Vishal Parmar</code>) — Coach ID (<code>coach.vishal</code>) and Password (<code>Parmar@2007</code>) are generated automatically. Or create/update <strong>Admin</strong> (<code>admin.</code>) accounts.</p>
       <form id="createCoachForm" class="mt-3">
         <div class="form-grid-2">
           <div class="field">
             <label for="userRoleSelect">Account Role</label>
             <select id="userRoleSelect" required>
+              <option value="coach">Coach (Auto ID &amp; Password)</option>
               <option value="admin">Admin</option>
-              <option value="coach">Coach</option>
             </select>
           </div>
           <div class="field">
-            <label for="coachIdInput" id="userIdLabel">Admin User ID</label>
-            <input id="coachIdInput" type="text" placeholder="admin.vishal" required />
-          </div>
-          <div class="field">
-            <label for="coachNameInput" id="userNameLabel">Full Name</label>
+            <label for="coachNameInput" id="userNameLabel">Coach Full Name</label>
             <input id="coachNameInput" type="text" placeholder="Vishal Parmar" required />
           </div>
           <div class="field">
@@ -840,13 +877,20 @@
               <option value="Female">Female</option>
             </select>
           </div>
-          <div class="field">
+          <div class="field" id="manualIdFieldWrap" style="display:none;">
+            <label for="coachIdInput" id="userIdLabel">Admin User ID</label>
+            <input id="coachIdInput" type="text" placeholder="admin.vishal" />
+          </div>
+          <div class="field" id="manualPassFieldWrap" style="display:none;">
             <label for="coachPassInput">Password</label>
-            <input id="coachPassInput" type="text" placeholder="admin123" required />
+            <input id="coachPassInput" type="text" placeholder="admin123" />
           </div>
         </div>
+        <div id="autoCoachPreviewBox" class="gps-summary mt-3">
+          <strong>Auto Preview:</strong> ID: <code id="autoCoachIdPreview">coach.vishal</code> • Password: <code id="autoCoachPassPreview">Parmar@2007</code>
+        </div>
         <div class="row mt-3">
-          <button id="saveCoachBtn" type="submit" class="btn btn-primary btn-sm">Save Admin Account</button>
+          <button id="saveCoachBtn" type="submit" class="btn btn-primary btn-sm">Create Coach Account</button>
           <button id="refreshUsersBtn" type="button" class="btn btn-outline btn-sm">Refresh List</button>
         </div>
         <p id="usersModuleStatus" class="status-text mt-2"></p>
@@ -854,64 +898,99 @@
       <div id="usersListContainer" class="user-list mt-4"><p class="muted">Loading users...</p></div>
     `;
 
-    const roleSelect = $("userRoleSelect");
-    if (roleSelect) {
-      roleSelect.addEventListener("change", () => {
-        const isAdminRole = roleSelect.value === "admin";
-        if ($("userIdLabel")) $("userIdLabel").textContent = isAdminRole ? "Admin User ID" : "Coach User ID";
-        if ($("coachIdInput")) $("coachIdInput").placeholder = isAdminRole ? "admin.vishal" : "coach.rahul";
-        if ($("coachNameInput")) $("coachNameInput").placeholder = isAdminRole ? "Vishal Parmar" : "Rahul Sharma";
-        if ($("coachPassInput")) $("coachPassInput").placeholder = isAdminRole ? "admin123" : "coach123";
-        if ($("saveCoachBtn")) $("saveCoachBtn").textContent = isAdminRole ? "Save Admin Account" : "Save Coach Account";
-      });
-    }
+    const syncRoleAndPreview = () => {
+      const roleVal = ($("userRoleSelect")?.value || "coach").trim().toLowerCase();
+      const isCoachRole = roleVal !== "admin";
+      if ($("manualIdFieldWrap")) $("manualIdFieldWrap").style.display = isCoachRole ? "none" : "";
+      if ($("manualPassFieldWrap")) $("manualPassFieldWrap").style.display = isCoachRole ? "none" : "";
+      if ($("autoCoachPreviewBox")) $("autoCoachPreviewBox").style.display = isCoachRole ? "" : "none";
+      if ($("userNameLabel")) $("userNameLabel").textContent = isCoachRole ? "Coach Full Name" : "Admin Full Name";
+      if ($("saveCoachBtn")) $("saveCoachBtn").textContent = isCoachRole ? "Create Coach Account" : "Save Admin Account";
+      if (isCoachRole) {
+        const fullNameVal = ($("coachNameInput")?.value || "").trim() || "Vishal Parmar";
+        const preview = generateCoachCredentialsFromFullName(fullNameVal, []);
+        if ($("autoCoachIdPreview")) $("autoCoachIdPreview").textContent = preview.username;
+        if ($("autoCoachPassPreview")) $("autoCoachPassPreview").textContent = preview.password;
+      }
+    };
+
+    $("userRoleSelect")?.addEventListener("change", syncRoleAndPreview);
+    $("coachNameInput")?.addEventListener("input", syncRoleAndPreview);
+    syncRoleAndPreview();
 
     const form = $("createCoachForm");
     if (form) {
       form.addEventListener("submit", async (e) => {
         e.preventDefault();
         const statusEl = $("usersModuleStatus");
-        const selectedRole = ($("userRoleSelect")?.value || "admin").trim().toLowerCase() === "admin" ? "admin" : "coach";
-        const prefix = `${selectedRole}.`;
-        const rawId = ($("coachIdInput")?.value || "").trim().toLowerCase();
+        const selectedRole = ($("userRoleSelect")?.value || "coach").trim().toLowerCase() === "admin" ? "admin" : "coach";
         const userName = ($("coachNameInput")?.value || "").trim();
         const gender = ($("coachGenderSelect")?.value || "Male").trim();
-        const pass = ($("coachPassInput")?.value || "").trim();
 
-        const strippedId = rawId.replace(/^(admin|coach)\./, "");
-        const normalizedId = `${prefix}${strippedId}`;
-        const idRegex = selectedRole === "admin" ? /^admin\.[a-z0-9_.-]+$/i : /^coach\.[a-z0-9_.-]+$/i;
-        if (!idRegex.test(normalizedId)) {
-          if (statusEl) statusEl.textContent = selectedRole === "admin"
-            ? "Enter valid admin ID (e.g. admin.vishal)."
-            : "Enter valid coach ID (e.g. coach.rahul).";
-          return;
-        }
-        if (!userName || pass.length < 4) {
-          if (statusEl) statusEl.textContent = "Name and password (min 4 chars) required.";
+        if (!userName) {
+          if (statusEl) statusEl.textContent = "Full name is required.";
           return;
         }
         if (!db && !initFirebase()) {
           if (statusEl) statusEl.textContent = "Firebase unavailable.";
           return;
         }
+
         try {
-          if (statusEl) statusEl.textContent = `Saving ${selectedRole} account...`;
-          await db.collection("ba_users").doc(normalizedId).set({
-            username: normalizedId,
-            name: userName,
-            gender,
-            academyName: "Born Athletes Sports Academy For Special Needs Children",
-            role: selectedRole,
-            password: pass,
-            active: true,
-            updatedAt: Date.now()
-          }, { merge: true });
-          if (statusEl) statusEl.textContent = `Saved ${selectedRole.toUpperCase()} account: ${normalizedId} (${userName}).`;
-          if ($("coachIdInput")) $("coachIdInput").value = "";
-          if ($("coachNameInput")) $("coachNameInput").value = "";
-          if ($("coachPassInput")) $("coachPassInput").value = "";
-          loadUsersList();
+          if (selectedRole === "coach") {
+            if (statusEl) statusEl.textContent = "Generating coach ID & password...";
+            const existingUsers = await fetchCollectionSafe("ba_users");
+            const existingIds = existingUsers.map((u) => String(u.username || u.id || "").toLowerCase());
+            const generated = generateCoachCredentialsFromFullName(userName, existingIds);
+
+            await db.collection("ba_users").doc(generated.username).set({
+              username: generated.username,
+              name: userName,
+              gender,
+              academyName: "Born Athletes Sports Academy For Special Needs Children",
+              role: "coach",
+              password: generated.password,
+              active: true,
+              updatedAt: Date.now()
+            }, { merge: true });
+
+            if (statusEl) {
+              statusEl.textContent = `Created Coach ${userName} → ID: ${generated.username} | Password: ${generated.password}`;
+            }
+            if ($("coachNameInput")) $("coachNameInput").value = "";
+            syncRoleAndPreview();
+            loadUsersList();
+          } else {
+            const rawId = ($("coachIdInput")?.value || "").trim().toLowerCase();
+            const pass = ($("coachPassInput")?.value || "").trim();
+            const strippedId = rawId.replace(/^admin\./, "");
+            const normalizedId = `admin.${strippedId}`;
+            if (!/^admin\.[a-z0-9_.-]+$/i.test(normalizedId)) {
+              if (statusEl) statusEl.textContent = "Enter valid admin ID (e.g. admin.vishal).";
+              return;
+            }
+            if (pass.length < 4) {
+              if (statusEl) statusEl.textContent = "Password (min 4 chars) required.";
+              return;
+            }
+            if (statusEl) statusEl.textContent = "Saving admin account...";
+            await db.collection("ba_users").doc(normalizedId).set({
+              username: normalizedId,
+              name: userName,
+              gender,
+              academyName: "Born Athletes Sports Academy For Special Needs Children",
+              role: "admin",
+              password: pass,
+              active: true,
+              updatedAt: Date.now()
+            }, { merge: true });
+            if (statusEl) statusEl.textContent = `Saved ADMIN account: ${normalizedId} (${userName}).`;
+            if ($("coachIdInput")) $("coachIdInput").value = "";
+            if ($("coachNameInput")) $("coachNameInput").value = "";
+            if ($("coachPassInput")) $("coachPassInput").value = "";
+            syncRoleAndPreview();
+            loadUsersList();
+          }
         } catch (_) {
           if (statusEl) statusEl.textContent = `Error saving ${selectedRole} account.`;
         }
@@ -1549,16 +1628,12 @@
   async function renderAdminCoachListModule(bodyEl) {
     bodyEl.innerHTML = `
       <div class="row"><h3>Coaches Directory &amp; Add Coach (<code>ba_users</code>)</h3><span id="coachDirCountBadge" class="pill-role">0</span></div>
-      <p class="muted mt-1">Add a new coach with ID &amp; password or view/manage registered coaches.</p>
+      <p class="muted mt-1">Enter <strong>Coach Full Name</strong> (e.g. <code>Vishal Parmar</code>) — Coach ID (<code>coach.vishal</code>) and Password (<code>Parmar@2007</code>) are generated automatically.</p>
       <form id="quickAddCoachForm" class="mt-3">
         <div class="form-grid-2">
           <div class="field">
-            <label for="quickCoachIdInput">Coach User ID</label>
-            <input id="quickCoachIdInput" type="text" placeholder="coach.rahul" required />
-          </div>
-          <div class="field">
-            <label for="quickCoachNameInput">Coach Name</label>
-            <input id="quickCoachNameInput" type="text" placeholder="Rahul Sharma" required />
+            <label for="quickCoachNameInput">Coach Full Name</label>
+            <input id="quickCoachNameInput" type="text" placeholder="Vishal Parmar" required />
           </div>
           <div class="field">
             <label for="quickCoachGenderSelect">Gender</label>
@@ -1567,10 +1642,9 @@
               <option value="Female">Female</option>
             </select>
           </div>
-          <div class="field">
-            <label for="quickCoachPassInput">Password</label>
-            <input id="quickCoachPassInput" type="text" placeholder="coach123" required />
-          </div>
+        </div>
+        <div id="quickCoachPreviewBox" class="gps-summary mt-3">
+          <strong>Auto Preview:</strong> ID: <code id="quickCoachIdPreview">coach.vishal</code> • Password: <code id="quickCoachPassPreview">Parmar@2007</code>
         </div>
         <div class="row mt-3">
           <button id="quickSaveCoachBtn" type="submit" class="btn btn-primary btn-sm">Add Coach Account</button>
@@ -1619,21 +1693,23 @@
       });
     };
 
+    const syncQuickCoachPreview = () => {
+      const nameVal = ($("quickCoachNameInput")?.value || "").trim() || "Vishal Parmar";
+      const prev = generateCoachCredentialsFromFullName(nameVal, allCoaches.map((c) => c.username || c.id));
+      if ($("quickCoachIdPreview")) $("quickCoachIdPreview").textContent = prev.username;
+      if ($("quickCoachPassPreview")) $("quickCoachPassPreview").textContent = prev.password;
+    };
+    $("quickCoachNameInput")?.addEventListener("input", syncQuickCoachPreview);
+    syncQuickCoachPreview();
+
     if ($("quickAddCoachForm")) {
       $("quickAddCoachForm").addEventListener("submit", async (e) => {
         e.preventDefault();
         const stEl = $("quickCoachStatusMsg");
-        const rawId = ($("quickCoachIdInput")?.value || "").trim().toLowerCase();
         const coachName = ($("quickCoachNameInput")?.value || "").trim();
         const gender = ($("quickCoachGenderSelect")?.value || "Male").trim();
-        const pass = ($("quickCoachPassInput")?.value || "").trim();
-        const normalizedId = rawId.startsWith("coach.") ? rawId : `coach.${rawId.replace(/^coach\./, "")}`;
-        if (!/^coach\.[a-z0-9_.-]+$/i.test(normalizedId)) {
-          if (stEl) stEl.textContent = "Enter valid coach ID (e.g. coach.rahul).";
-          return;
-        }
-        if (!coachName || pass.length < 4) {
-          if (stEl) stEl.textContent = "Name and password (min 4 chars) required.";
+        if (!coachName) {
+          if (stEl) stEl.textContent = "Coach full name is required.";
           return;
         }
         if (!db && !initFirebase()) {
@@ -1641,21 +1717,21 @@
           return;
         }
         try {
-          if (stEl) stEl.textContent = "Saving coach account...";
-          await db.collection("ba_users").doc(normalizedId).set({
-            username: normalizedId,
+          if (stEl) stEl.textContent = "Generating coach ID & password...";
+          const latestUsers = await fetchCollectionSafe("ba_users");
+          const generated = generateCoachCredentialsFromFullName(coachName, latestUsers.map((u) => u.username || u.id));
+          await db.collection("ba_users").doc(generated.username).set({
+            username: generated.username,
             name: coachName,
             gender,
             academyName: "Born Athletes Sports Academy For Special Needs Children",
             role: "coach",
-            password: pass,
+            password: generated.password,
             active: true,
             updatedAt: Date.now()
           }, { merge: true });
-          if (stEl) stEl.textContent = `Saved ${normalizedId} (${coachName}).`;
-          if ($("quickCoachIdInput")) $("quickCoachIdInput").value = "";
+          if (stEl) stEl.textContent = `Created ${coachName} → ID: ${generated.username} | Password: ${generated.password}`;
           if ($("quickCoachNameInput")) $("quickCoachNameInput").value = "";
-          if ($("quickCoachPassInput")) $("quickCoachPassInput").value = "";
           renderAdminCoachListModule(bodyEl);
         } catch (_) {
           if (stEl) stEl.textContent = "Error saving coach account.";
@@ -3164,13 +3240,14 @@
     bodyEl.innerHTML = `
       <div class="module-brand-strip"><img src="./logo.jpg" alt="Academy Logo" onerror="this.style.display='none'" /><span class="muted">Born Athletes • Coach Add &amp; Remove</span></div>
       <div class="row"><h3>Coach Add &amp; Remove (<code>ba_users</code>)</h3><span id="coachManageCountBadge" class="pill-role">0</span></div>
-      <p class="muted mt-1">Create coach ID &amp; password to add a coach, or remove existing coaches from the list below.</p>
+      <p class="muted mt-1">Enter <strong>Coach Full Name</strong> (e.g. <code>Vishal Parmar</code>) — Coach ID (<code>coach.vishal</code>) and Password (<code>Parmar@2007</code>) are generated automatically.</p>
       <form id="coachManageForm" class="mt-3">
         <div class="form-grid-2">
-          <div class="field"><label for="cmCoachIdInput">Coach ID</label><input id="cmCoachIdInput" type="text" placeholder="coach.rahul" required /></div>
-          <div class="field"><label for="cmCoachNameInput">Coach Name</label><input id="cmCoachNameInput" type="text" placeholder="Rahul Sharma" required /></div>
+          <div class="field"><label for="cmCoachNameInput">Coach Full Name</label><input id="cmCoachNameInput" type="text" placeholder="Vishal Parmar" required /></div>
           <div class="field"><label for="cmCoachGenderSelect">Gender</label><select id="cmCoachGenderSelect" required><option value="Male">Male</option><option value="Female">Female</option></select></div>
-          <div class="field"><label for="cmCoachPassInput">Coach Password</label><input id="cmCoachPassInput" type="text" placeholder="coach123" required /></div>
+        </div>
+        <div id="cmCoachPreviewBox" class="gps-summary mt-3">
+          <strong>Auto Preview:</strong> ID: <code id="cmCoachIdPreview">coach.vishal</code> • Password: <code id="cmCoachPassPreview">Parmar@2007</code>
         </div>
         <div class="row mt-3"><button type="submit" class="btn btn-primary btn-sm">Add Coach</button></div>
         <p id="cmStatusMsg" class="status-text mt-2"></p>
@@ -3208,27 +3285,36 @@
       });
     };
 
+    const syncCmPreview = () => {
+      const nameVal = ($("cmCoachNameInput")?.value || "").trim() || "Vishal Parmar";
+      const prev = generateCoachCredentialsFromFullName(nameVal, []);
+      if ($("cmCoachIdPreview")) $("cmCoachIdPreview").textContent = prev.username;
+      if ($("cmCoachPassPreview")) $("cmCoachPassPreview").textContent = prev.password;
+    };
+    $("cmCoachNameInput")?.addEventListener("input", syncCmPreview);
+    syncCmPreview();
+
     $("coachManageForm")?.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const rawId = ($("cmCoachIdInput")?.value || "").trim().toLowerCase();
       const coachName = ($("cmCoachNameInput")?.value || "").trim();
       const gender = ($("cmCoachGenderSelect")?.value || "Male").trim();
-      const pass = ($("cmCoachPassInput")?.value || "").trim();
-      const normalizedId = rawId.startsWith("coach.") ? rawId : `coach.${rawId}`;
-      if (!/^coach\.[a-z0-9_.-]+$/i.test(normalizedId) || !coachName || pass.length < 4) return;
+      if (!coachName) return;
       if (!db && !initFirebase()) return;
-      await db.collection("ba_users").doc(normalizedId).set({
-        username: normalizedId,
+      const latestUsers = await fetchCollectionSafe("ba_users");
+      const generated = generateCoachCredentialsFromFullName(coachName, latestUsers.map((u) => u.username || u.id));
+      await db.collection("ba_users").doc(generated.username).set({
+        username: generated.username,
         name: coachName,
         gender,
         academyName: "Born Athletes Sports Academy For Special Needs Children",
         role: "coach",
-        password: pass,
+        password: generated.password,
         active: true,
         updatedAt: Date.now()
       }, { merge: true });
-      if ($("cmStatusMsg")) $("cmStatusMsg").textContent = `Added ${normalizedId} with password.`;
+      if ($("cmStatusMsg")) $("cmStatusMsg").textContent = `Created ${coachName} → ID: ${generated.username} | Password: ${generated.password}`;
       $("coachManageForm").reset();
+      syncCmPreview();
       loadCoaches();
     });
 
