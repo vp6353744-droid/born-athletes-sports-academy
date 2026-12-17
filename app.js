@@ -764,7 +764,7 @@
             <span class="pill-role">${escapeHtml(String(u.role || "coach").toUpperCase())}</span>
             <span class="pill-role ${isActive ? "pill-active" : "pill-inactive"}">${isActive ? "ACTIVE" : "INACTIVE"}</span>
           </div>
-          <div class="muted mt-1">ID: <code>${escapeHtml(uname)}</code> • Pass: <code>${escapeHtml(u.password || "")}</code></div>
+          <div class="muted mt-1">ID: <code>${escapeHtml(uname)}</code>${u.gender ? ` • Gender: <strong>${escapeHtml(u.gender)}</strong>` : ""} • Pass: <code>${escapeHtml(u.password || "")}</code></div>
         `;
 
         const right = document.createElement("div");
@@ -827,6 +827,13 @@
             <input id="coachNameInput" type="text" placeholder="Rahul Sharma" required />
           </div>
           <div class="field">
+            <label for="coachGenderSelect">Gender</label>
+            <select id="coachGenderSelect" required>
+              <option value="Male">Male</option>
+              <option value="Female">Female</option>
+            </select>
+          </div>
+          <div class="field">
             <label for="coachPassInput">Password</label>
             <input id="coachPassInput" type="text" placeholder="coach123" required />
           </div>
@@ -847,6 +854,7 @@
         const statusEl = $("usersModuleStatus");
         const rawId = ($("coachIdInput")?.value || "").trim().toLowerCase();
         const coachName = ($("coachNameInput")?.value || "").trim();
+        const gender = ($("coachGenderSelect")?.value || "Male").trim();
         const pass = ($("coachPassInput")?.value || "").trim();
 
         const normalizedId = rawId.startsWith("coach.") ? rawId : `coach.${rawId.replace(/^coach\./, "")}`;
@@ -867,6 +875,7 @@
           await db.collection("ba_users").doc(normalizedId).set({
             username: normalizedId,
             name: coachName,
+            gender,
             academyName: "Born Athletes Sports Academy For Special Needs Children",
             role: "coach",
             password: pass,
@@ -1527,6 +1536,13 @@
             <input id="quickCoachNameInput" type="text" placeholder="Rahul Sharma" required />
           </div>
           <div class="field">
+            <label for="quickCoachGenderSelect">Gender</label>
+            <select id="quickCoachGenderSelect" required>
+              <option value="Male">Male</option>
+              <option value="Female">Female</option>
+            </select>
+          </div>
+          <div class="field">
             <label for="quickCoachPassInput">Password</label>
             <input id="quickCoachPassInput" type="text" placeholder="coach123" required />
           </div>
@@ -1570,7 +1586,7 @@
         card.innerHTML = `
           <div>
             <strong>${escapeHtml(c.name || uname)}</strong>
-            <div class="muted">ID: <code>${escapeHtml(uname)}</code></div>
+            <div class="muted">ID: <code>${escapeHtml(uname)}</code>${c.gender ? ` • Gender: <strong>${escapeHtml(c.gender)}</strong>` : ""}</div>
           </div>
           <span class="pill-role ${isActive ? "pill-active" : "pill-inactive"}">${isActive ? "ACTIVE" : "INACTIVE"}</span>
         `;
@@ -1584,6 +1600,7 @@
         const stEl = $("quickCoachStatusMsg");
         const rawId = ($("quickCoachIdInput")?.value || "").trim().toLowerCase();
         const coachName = ($("quickCoachNameInput")?.value || "").trim();
+        const gender = ($("quickCoachGenderSelect")?.value || "Male").trim();
         const pass = ($("quickCoachPassInput")?.value || "").trim();
         const normalizedId = rawId.startsWith("coach.") ? rawId : `coach.${rawId.replace(/^coach\./, "")}`;
         if (!/^coach\.[a-z0-9_.-]+$/i.test(normalizedId)) {
@@ -1603,6 +1620,7 @@
           await db.collection("ba_users").doc(normalizedId).set({
             username: normalizedId,
             name: coachName,
+            gender,
             academyName: "Born Athletes Sports Academy For Special Needs Children",
             role: "coach",
             password: pass,
@@ -1638,6 +1656,13 @@
             <div class="field">
               <label for="studentSportInput">Primary Sport / Program</label>
               <input id="studentSportInput" type="text" placeholder="Sport or program" required />
+            </div>
+            <div class="field">
+              <label for="studentGenderSelect">Gender</label>
+              <select id="studentGenderSelect" required>
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+              </select>
             </div>
             <div class="field">
               <label for="studentCoachInput">Assigned Coach ID</label>
@@ -1750,7 +1775,7 @@
         const left = document.createElement("div");
         left.innerHTML = `
           <strong>${escapeHtml(st.name || "Student")}</strong>
-          <div class="muted"> Program: ${escapeHtml(st.sport || "-")} • Coach: <code>${escapeHtml(st.assignedCoach || "Unassigned")}</code></div>
+          <div class="muted">${st.gender ? `Gender: <strong>${escapeHtml(st.gender)}</strong> • ` : ""}Program: ${escapeHtml(st.sport || "-")} • Coach: <code>${escapeHtml(st.assignedCoach || "Unassigned")}</code></div>
         `;
         card.appendChild(left);
 
@@ -1815,6 +1840,7 @@
       $("addStudentForm").addEventListener("submit", async (e) => {
         e.preventDefault();
         const name = ($("studentNameInput")?.value || "").trim();
+        const gender = ($("studentGenderSelect")?.value || "Male").trim();
         const sport = ($("studentSportInput")?.value || "").trim();
         const assignedCoach = ($("studentCoachInput")?.value || "").trim().toLowerCase();
         if (!name || !sport) return;
@@ -1825,6 +1851,7 @@
         try {
           await db.collection("ba_students").add({
             name,
+            gender,
             sport,
             assignedCoach: assignedCoach || "",
             createdAt: Date.now()
@@ -3117,6 +3144,7 @@
         <div class="form-grid-2">
           <div class="field"><label for="cmCoachIdInput">Coach ID</label><input id="cmCoachIdInput" type="text" placeholder="coach.rahul" required /></div>
           <div class="field"><label for="cmCoachNameInput">Coach Name</label><input id="cmCoachNameInput" type="text" placeholder="Rahul Sharma" required /></div>
+          <div class="field"><label for="cmCoachGenderSelect">Gender</label><select id="cmCoachGenderSelect" required><option value="Male">Male</option><option value="Female">Female</option></select></div>
           <div class="field"><label for="cmCoachPassInput">Coach Password</label><input id="cmCoachPassInput" type="text" placeholder="coach123" required /></div>
         </div>
         <div class="row mt-3"><button type="submit" class="btn btn-primary btn-sm">Add Coach</button></div>
@@ -3140,7 +3168,7 @@
         const uname = String(c.username || c.id || "").toLowerCase();
         const card = document.createElement("div");
         card.className = "user-row-card";
-        card.innerHTML = `<div><strong>${escapeHtml(c.name || uname)}</strong><div class="muted">ID: <code>${escapeHtml(uname)}</code> • Pass: <code>${escapeHtml(String(c.password || ""))}</code></div></div>`;
+        card.innerHTML = `<div><strong>${escapeHtml(c.name || uname)}</strong><div class="muted">ID: <code>${escapeHtml(uname)}</code>${c.gender ? ` • Gender: <strong>${escapeHtml(c.gender)}</strong>` : ""} • Pass: <code>${escapeHtml(String(c.password || ""))}</code></div></div>`;
         const rmBtn = document.createElement("button");
         rmBtn.type = "button";
         rmBtn.className = "btn btn-danger btn-sm";
@@ -3159,6 +3187,7 @@
       e.preventDefault();
       const rawId = ($("cmCoachIdInput")?.value || "").trim().toLowerCase();
       const coachName = ($("cmCoachNameInput")?.value || "").trim();
+      const gender = ($("cmCoachGenderSelect")?.value || "Male").trim();
       const pass = ($("cmCoachPassInput")?.value || "").trim();
       const normalizedId = rawId.startsWith("coach.") ? rawId : `coach.${rawId}`;
       if (!/^coach\.[a-z0-9_.-]+$/i.test(normalizedId) || !coachName || pass.length < 4) return;
@@ -3166,6 +3195,7 @@
       await db.collection("ba_users").doc(normalizedId).set({
         username: normalizedId,
         name: coachName,
+        gender,
         academyName: "Born Athletes Sports Academy For Special Needs Children",
         role: "coach",
         password: pass,
