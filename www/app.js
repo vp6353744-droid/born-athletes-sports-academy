@@ -1755,10 +1755,6 @@
               <input id="studentNameInput" type="text" placeholder="Student name" required />
             </div>
             <div class="field">
-              <label for="studentSportInput">Primary Sport / Program</label>
-              <input id="studentSportInput" type="text" placeholder="Sport or program" required />
-            </div>
-            <div class="field">
               <label for="studentGenderSelect">Gender</label>
               <select id="studentGenderSelect" required>
                 <option value="Male">Male</option>
@@ -1810,10 +1806,6 @@
         <div id="coachProgressNotesList" class="user-list mt-3"><p class="muted">Loading recent progress notes...</p></div>
       `}
       <div class="form-grid-2 mt-3">
-        <div class="field">
-          <label for="studentSearchInput">Search Student or Sport</label>
-          <input id="studentSearchInput" type="text" placeholder="Type name or sport to filter..." />
-        </div>
         <div class="field">
           <label for="studentSportFilterSelect">Filter by Sport</label>
           <select id="studentSportFilterSelect"><option value="">All Sports</option></select>
@@ -1942,9 +1934,8 @@
         e.preventDefault();
         const name = ($("studentNameInput")?.value || "").trim();
         const gender = ($("studentGenderSelect")?.value || "Male").trim();
-        const sport = ($("studentSportInput")?.value || "").trim();
         const assignedCoach = ($("studentCoachInput")?.value || "").trim().toLowerCase();
-        if (!name || !sport) return;
+        if (!name) return;
         if (!db && !initFirebase()) {
           if (statusEl) statusEl.textContent = "Firebase unavailable.";
           return;
@@ -1953,13 +1944,11 @@
           await db.collection("ba_students").add({
             name,
             gender,
-            sport,
             assignedCoach: assignedCoach || "",
             createdAt: Date.now()
           });
           if (statusEl) statusEl.textContent = `Added student: ${name}.`;
           if ($("studentNameInput")) $("studentNameInput").value = "";
-          if ($("studentSportInput")) $("studentSportInput").value = "";
           if ($("studentCoachInput")) $("studentCoachInput").value = "";
           loadStudents();
         } catch (_) {
