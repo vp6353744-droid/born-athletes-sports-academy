@@ -22,6 +22,7 @@
     { id: "adminSessions", label: "Live Sessions", emoji: "⏱️", color: "#0f766e" },
     { id: "adminAttendance", label: "Attendance", emoji: "✅", color: "#2563eb" },
     { id: "adminCoachAddRemove", label: "Coach Add & Remove", emoji: "🏃", color: "#7c3aed" },
+    { id: "adminAddAdmin", label: "Add Admin", emoji: "🛡️", color: "#9333ea" },
     { id: "adminStudentList", label: "Student Add & Remove", emoji: "🎓", color: "#0284c7" },
     { id: "adminStudentPickupDrop", label: "Pickup & Drop Log", emoji: "🕒", color: "#0891b2" },
     { id: "adminCoachList", label: "Coaches", emoji: "📋", color: "#6d28d9" },
@@ -3412,7 +3413,175 @@
       return;
     }
 
-    if (role === "admin" && iconItem.id === "adminUsers") {
+  async function renderAddAdminModule(bodyEl) {
+    bodyEl.innerHTML = `
+      <div class="module-brand-strip"><img src="./logo.jpg" alt="Academy Logo" onerror="this.style.display='none'" /><span class="muted">Born Athletes • Add Admin</span></div>
+      <div class="row"><h3>Add New Admin Account (<code>ba_users</code>)</h3><span id="adminAcctCountBadge" class="pill-role">0</span></div>
+      <p class="muted mt-1">Create or update an <strong>Admin</strong> account (ID format: <code>admin.&lt;name&gt;</code>).</p>
+      <form id="addAdminAccountForm" class="mt-3">
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="newAdminNameInput">Admin Full Name</label>
+            <input id="newAdminNameInput" type="text" placeholder="Admin Full Name" required />
+          </div>
+          <div class="field">
+            <label for="newAdminIdInput">Admin User ID</label>
+            <input id="newAdminIdInput" type="text" placeholder="admin.name" required />
+          </div>
+          <div class="field">
+            <label for="newAdminPassInput">Password</label>
+            <input id="newAdminPassInput" type="text" placeholder="Minimum 4 characters" required />
+          </div>
+          <div class="field">
+            <label for="newAdminGenderSelect">Gender</label>
+            <select id="newAdminGenderSelect" required>
+              <option value="Male">Male</option>
+              <option value="Female">Female</option>
+            </select>
+          </div>
+        </div>
+        <div class="row mt-3">
+          <button type="submit" class="btn btn-primary btn-sm">Add Admin Account</button>
+          <button id="refreshAdminsListBtn" type="button" class="btn btn-outline btn-sm">Refresh Admins</button>
+        </div>
+        <p id="addAdminStatusMsg" class="status-text mt-2"></p>
+      </form>
+      <div id="adminsListContainer" class="user-list mt-4"><p class="muted">Loading admins...</p></div>
+    `;
+
+    const statusEl = $("addAdminStatusMsg");
+    const listEl = $("adminsListContainer");
+
+    const loadAdmins = async () => {
+      if (!listEl) return;
+      const users = await fetchCollectionSafe("ba_users");
+      const admins = users
+        .filter((u) => String(u.role || "").toLowerCase() === "admin")
+        .sort((a, b) => String(a.username || a.id || "").localeCompare(String(b.username || b.id || "")));
+
+      if ($("adminAcctCountBadge")) $("adminAcctCountBadge").textContent = String(admins.length);
+      if (!admins.length) {
+        listEl.innerHTML = `<p class="muted">No admin accounts found.</p>`;
+        return;
+      }
+
+      listEl.innerHTML = "";
+      admins.forEach((adm) => {
+        const uname = String(adm.username || adm.id || "").toLowerCase();
+        const isActive = adm.active !== false;
+        const isDefaultAdmin = uname === "admin.bornathletes";
+
+        const card = document.createElement("div");
+        card.className = "user-row-card";
+
+        const left = document.createElement("div");
+        left.innerHTML = `
+          <div class="row">
+            <strong>${escapeHtml(adm.name || uname)}</strong>
+            <span class="pill-role">ADMIN</span>
+            <span class="pill-role ${isActive ? "pill-active" : "pill-inactive"}">${isActive ? "ACTIVE" : "INACTIVE"}</span>
+          </div>
+          <div class="muted mt-1">ID: <code>${escapeHtml(uname)}</code>${adm.gender ? ` • Gender: <strong>${escapeHtml(adm.gender)}</strong>` : ""} • Pass: <code>${escapeHtml(String(adm.password || ""))}</code></div>
+        `;
+
+        const right = document.createElement("div");
+        right.className = "row";
+
+        const toggleBtn = document.createElement("button");
+        toggleBtn.type = "button";
+        toggleBtn.className = "btn btn-outline btn-sm";
+        toggleBtn.textContent = isActive ? "Disable" : "Enable";
+        toggleBtn.addEventListener("click", async () => {
+          try {
+            await db.collection("ba_users").doc(uname).set({ active: !isActive }, { merge: true });
+            if (statusEl) statusEl.textContent = `Updated ${uname} status.`;
+            loadAdmins();
+          } catch (_) {
+            if (statusEl) statusEl.textContent = "Failed to update admin status.";
+          }
+        });
+        right.appendChild(toggleBtn);
+
+        if (!isDefaultAdmin) {
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "btn btn-danger btn-sm";
+          delBtn.textContent = "Delete";
+          delBtn.addEventListener("click", async () => {
+            try {
+              await db.collection("ba_users").doc(uname).delete();
+              if (statusEl) statusEl.textContent = `Deleted ${uname}.`;
+              loadAdmins();
+            } catch (_) {
+              if (statusEl) statusEl.textContent = "Failed to delete admin.";
+            }
+          });
+          right.appendChild(delBtn);
+        }
+
+        card.appendChild(left);
+        card.appendChild(right);
+        listEl.appendChild(card);
+      });
+    };
+
+    $("addAdminAccountForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const adminName = ($("newAdminNameInput")?.value || "").trim();
+      const rawId = ($("newAdminIdInput")?.value || "").trim().toLowerCase();
+      const pass = ($("newAdminPassInput")?.value || "").trim();
+      const gender = ($("newAdminGenderSelect")?.value || "Male").trim();
+
+      const strippedId = rawId.replace(/^admin\./, "");
+      const normalizedId = `admin.${strippedId}`;
+
+      if (!adminName) {
+        if (statusEl) statusEl.textContent = "Admin full name is required.";
+        return;
+      }
+      if (!/^admin\.[a-z0-9_.-]+$/i.test(normalizedId)) {
+        if (statusEl) statusEl.textContent = "Enter a valid admin ID (e.g. admin.name).";
+        return;
+      }
+      if (pass.length < 4) {
+        if (statusEl) statusEl.textContent = "Password must be at least 4 characters.";
+        return;
+      }
+      if (!db && !initFirebase()) {
+        if (statusEl) statusEl.textContent = "Firebase unavailable.";
+        return;
+      }
+
+      try {
+        if (statusEl) statusEl.textContent = "Saving new admin account...";
+        await db.collection("ba_users").doc(normalizedId).set({
+          username: normalizedId,
+          name: adminName,
+          gender,
+          academyName: "Born Athletes Sports Academy For Special Needs Children",
+          role: "admin",
+          password: pass,
+          active: true,
+          updatedAt: Date.now()
+        }, { merge: true });
+
+        if (statusEl) statusEl.textContent = `Added Admin account: ${normalizedId} (${adminName}).`;
+        if ($("newAdminNameInput")) $("newAdminNameInput").value = "";
+        if ($("newAdminIdInput")) $("newAdminIdInput").value = "";
+        if ($("newAdminPassInput")) $("newAdminPassInput").value = "";
+        await loadAdmins();
+      } catch (_) {
+        if (statusEl) statusEl.textContent = "Could not save admin account.";
+      }
+    });
+
+    $("refreshAdminsListBtn")?.addEventListener("click", loadAdmins);
+    await loadAdmins();
+  }
+
+    if (role === "admin" && iconItem.id === "adminAddAdmin") {
+      renderAddAdminModule(bodyEl);
+    } else if (role === "admin" && iconItem.id === "adminUsers") {
       renderUsersModule(bodyEl);
     } else if (role === "admin" && iconItem.id === "adminLocation") {
       renderLocationModule(bodyEl);
