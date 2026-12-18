@@ -41,7 +41,6 @@
     { id: "coachSessions", label: "My Sessions", emoji: "⏱️", color: "#2563eb" },
     { id: "coachStudents", label: "My Students", emoji: "🎓", color: "#7c3aed" },
     { id: "coachStudentPickupDrop", label: "Pickup & Drop", emoji: "🕒", color: "#0891b2" },
-    { id: "coachHandover", label: "Handover", emoji: "🔄", color: "#d97706" },
     { id: "coachEquipment", label: "Equipment", emoji: "🏀", color: "#ea580c" },
     { id: "coachEvents", label: "Schedule", emoji: "📅", color: "#4f46e5" },
     { id: "coachLeave", label: "Leave Request", emoji: "📝", color: "#be123c" },
@@ -267,7 +266,7 @@
           iconSize: ["compact", "medium", "large"].includes(parsed.iconSize) ? parsed.iconSize : "medium",
           pages: parsed.pages.map((p) => (Array.isArray(p) ? p : []))
         };
-        layout.pages = layout.pages.map((p) => p.filter((it) => it && it.id !== "adminAlerts"));
+        layout.pages = layout.pages.map((p) => p.filter((it) => it && it.id !== "adminAlerts" && it.id !== "coachHandover"));
         return pruneEmptyPages(layout);
       }
     } catch (_) {}
@@ -685,11 +684,19 @@
         }
 
         const entryTimestamp = Date.now();
+        const todayStr = getTodayLocalDateStr(entryTimestamp);
+        const alreadyCheckedInToday = existingRows.some((r) => {
+          const rDate = r.dateStr || (r.timestamp ? getTodayLocalDateStr(Number(r.timestamp)) : "");
+          return rDate === todayStr && String(r.action || "").toLowerCase() === "check-in";
+        });
+        const isFirstCheckInOfDay = actionType === "check-in" && !alreadyCheckedInToday;
         const newEntry = {
           id: `local_${entryTimestamp}_${actionType}`,
           username: uname,
           coachName: currentUser?.name || uname,
           action: actionType,
+          firstCheckInOfDay: isFirstCheckInOfDay,
+          dateStr: todayStr,
           lat: pos.lat,
           lng: pos.lng,
           accuracyMeters: pos.accuracy,
@@ -712,7 +719,7 @@
           } catch (_) {}
         }
 
-        if (statusEl) statusEl.textContent = `${actionType === "check-in" ? "Checked In" : "Checked Out"} successfully (${distanceMeters}m from center).`;
+        if (statusEl) statusEl.textContent = `${actionType === "check-in" ? (isFirstCheckInOfDay ? "First Check-In of the day recorded — Daily Attendance marked & Admin notified" : "Checked In") : "Checked Out"} (${distanceMeters}m from center).`;
         await loadCoachAttendanceLogs();
     loadCoachAttendanceLogs();
       } catch (err) {
@@ -2031,190 +2038,6 @@
     }
   }
 
-  async function renderCoachHandoverModule(bodyEl) {
-    const uname = String(currentUser?.username || "coach.unknown").toLowerCase();
-    bodyEl.innerHTML = `
-      <div class="row"><h3>Shift Handover Notes (<code>ba_handovers</code>)</h3><span id="handoverCountBadge" class="pill-role">0</span></div>
-      <p class="muted mt-1">Share key updates, equipment status, or student notes for the next shift or admin.</p>
-      <form id="handoverForm" class="mt-3">
-        <div class="field">
-          <label for="handoverCategoryInput">Category</label>
-          <select id="handoverCategoryInput">
-            <option value="General">General Shift</option>
-            <option value="Equipment">Equipment</option>
-            <option value="Student Care">Student Care</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="handoverNoteInput">Handover Note</label>
-          <textarea id="handoverNoteInput" placeholder="Write shift handover details..." required></textarea>
-        </div>
-        <div class="row mt-3">
-          <button type="submit" class="btn btn-primary btn-sm">Save Handover</button>
-        </div>
-        <p id="handoverStatusMsg" class="status-text mt-2"></p>
-      </form>
-      <div class="form-grid-2 mt-3">
-        <div class="field">
-          <label for="handoverFilterSelect">Filter by Category</label>
-          <select id="handoverFilterSelect">
-            <option value="">All Categories</option>
-            <option value="General">General Shift</option>
-            <option value="Equipment">Equipment</option>
-            <option value="Student Care">Student Care</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="handoverSearchInput">Search Handover Notes</label>
-          <input id="handoverSearchInput" type="text" placeholder="Keyword or coach name..." />
-        </div>
-      </div>
-      <div class="row mt-2">
-        <button type="button" class="btn btn-outline btn-sm handover-cat-pill" data-hcat="">All</button>
-        <button type="button" class="btn btn-outline btn-sm handover-cat-pill" data-hcat="General">General</button>
-        <button type="button" class="btn btn-outline btn-sm handover-cat-pill" data-hcat="Equipment">Equipment</button>
-        <button type="button" class="btn btn-outline btn-sm handover-cat-pill" data-hcat="Student Care">Student Care</button>
-        <button id="resetHandoverFiltersBtn" type="button" class="btn btn-outline btn-sm">Reset</button>
-      </div>
-      <div id="handoverListEl" class="user-list mt-3"><p class="muted">Loading handovers...</p></div>
-    `;
-
-    const statusEl = $("handoverStatusMsg");
-    const listEl = $("handoverListEl");
-
-    const loadHandovers = async () => {
-      const rows = await fetchCollectionSafe("ba_handovers");
-      if ($("handoverCountBadge")) $("handoverCountBadge").textContent = String(rows.length);
-      const catFilter = $("handoverFilterSelect")?.value || "";
-      const hQuery = String($("handoverSearchInput")?.value || "").trim().toLowerCase();
-      rows = rows
-        .filter((h) => {
-          const catOk = !catFilter || String(h.category || "General") === catFilter;
-          const qOk = !hQuery || `${h.note || ""} ${h.coachName || ""} ${h.username || ""}`.toLowerCase().includes(hQuery);
-          return catOk && qOk;
-        })
-        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-      if ($("exportSessionsCsvBtn")) {
-        $("exportSessionsCsvBtn").onclick = () => {
-          const csvRows = rows.map((s) => [
-            s.sport || "",
-            s.status || "",
-            s.coachName || s.username || "",
-            s.notes || "",
-            s.startedAt ? new Date(Number(s.startedAt)).toISOString() : "",
-            s.endedAt ? new Date(Number(s.endedAt)).toISOString() : ""
-          ]);
-          downloadCsvFile("born_athletes_sessions.csv", ["Sport", "Status", "Coach", "Notes", "StartedAtISO", "EndedAtISO"], csvRows);
-        };
-      }
-
-      if (!listEl) return;
-      if (!rows.length) {
-        listEl.innerHTML = `<p class="muted">No handover notes yet.</p>`;
-        return;
-      }
-      listEl.innerHTML = "";
-      rows.slice(0, 15).forEach((h) => {
-        const card = document.createElement("div");
-        card.className = "user-row-card";
-        const dt = h.createdAt ? new Date(h.createdAt).toLocaleString() : "";
-        card.innerHTML = `
-          <div>
-            <div class="row">
-              <strong>${escapeHtml(h.coachName || h.username || "Coach")}</strong>
-              <span class="pill-role">${escapeHtml(h.category || "General")}</span>
-            </div>
-            <div class="mt-1">${escapeHtml(h.note || "")}</div>
-            <div class="muted mt-1">${escapeHtml(dt)}</div>
-          </div>
-        `;
-        listEl.appendChild(card);
-      });
-
-      const noteSel = $("noteStudentSelect");
-      if (noteSel) {
-        const prev = noteSel.value;
-        noteSel.innerHTML = `<option value="">Select student...</option>` + rows
-          .map((s) => `<option value="${escapeHtml(s.name || s.id)}">${escapeHtml(s.name || s.id)}</option>`)
-          .join("");
-        if (rows.some((s) => (s.name || s.id) === prev)) noteSel.value = prev;
-      }
-    };
-
-    if (isCoachView && $("coachStudentNoteForm")) {
-      $("coachStudentNoteForm").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const studentName = ($("noteStudentSelect")?.value || "").trim();
-        const noteText = ($("studentProgressInput")?.value || "").trim();
-        if (!studentName || !noteText) return;
-        if (!db && !initFirebase()) {
-          if (statusEl) statusEl.textContent = "Firebase unavailable.";
-          return;
-        }
-        try {
-          const uname = String(currentUser?.username || "coach.unknown").toLowerCase();
-          await db.collection("ba_session_notes").add({
-            studentName,
-            note: noteText,
-            username: uname,
-            coachName: currentUser?.name || uname,
-            createdAt: Date.now()
-          });
-          if (statusEl) statusEl.textContent = `Saved progress note for ${studentName}.`;
-          if ($("studentProgressInput")) $("studentProgressInput").value = "";
-          await loadProgressNotes();
-        } catch (_) {
-          if (statusEl) statusEl.textContent = "Could not save progress note.";
-        }
-      });
-    }
-
-    if ($("handoverForm")) {
-      $("handoverForm").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const note = ($("handoverNoteInput")?.value || "").trim();
-        if (!note) return;
-        if (!db && !initFirebase()) {
-          if (statusEl) statusEl.textContent = "Firebase unavailable.";
-          return;
-        }
-        try {
-          const category = $("handoverCategoryInput")?.value || "General";
-          await db.collection("ba_handovers").add({
-            username: uname,
-            coachName: currentUser?.name || uname,
-            category,
-            note,
-            createdAt: Date.now()
-          });
-          if (statusEl) statusEl.textContent = "Handover note saved.";
-          if ($("handoverNoteInput")) $("handoverNoteInput").value = "";
-          loadHandovers();
-        } catch (_) {
-          if (statusEl) statusEl.textContent = "Failed to save handover.";
-        }
-      });
-    }
-
-    if ($("handoverFilterSelect")) $("handoverFilterSelect").addEventListener("change", loadHandovers);
-    if ($("handoverSearchInput")) $("handoverSearchInput").addEventListener("input", loadHandovers);
-    bodyEl.querySelectorAll(".handover-cat-pill").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const chosen = btn.getAttribute("data-hcat") || "";
-        if ($("handoverFilterSelect")) $("handoverFilterSelect").value = chosen;
-        loadHandovers();
-      });
-    });
-    if ($("resetHandoverFiltersBtn")) {
-      $("resetHandoverFiltersBtn").addEventListener("click", () => {
-        if ($("handoverFilterSelect")) $("handoverFilterSelect").value = "";
-        if ($("handoverSearchInput")) $("handoverSearchInput").value = "";
-        loadHandovers();
-      });
-    }
-    await loadHandovers();
-  }
-
   async function renderHistoryModule(bodyEl, isCoachView) {
     const uname = String(currentUser?.username || "").toLowerCase();
     bodyEl.innerHTML = `
@@ -2353,15 +2176,15 @@
     bodyEl.innerHTML = `
       <div class="module-brand-strip"><img src="./logo.jpg" alt="Academy Logo" onerror="this.style.display='none'" /><span class="muted">Born Athletes • Alerts</span></div>
       <div class="row"><h3>Admin In-App Alerts &amp; Activity Feed</h3><span id="alertsFilteredCountBadge" class="pill-role">0</span></div>
-      <p class="muted mt-1">Unread badge tracks new check-ins, check-outs, sessions, and handovers since last review.</p>
+      <p class="muted mt-1">Unread badge tracks new check-ins, auto 50m check-outs/ins, daily attendance check-ins, sessions, and leave requests.</p>
       <div class="field mt-3">
         <label for="alertTypeFilterSelect">Filter Alert Type</label>
         <select id="alertTypeFilterSelect">
           <option value="">All Activity</option>
-          <option value="CHECK-IN">Check-In</option>
-          <option value="CHECK-OUT">Check-Out</option>
+          <option value="CHECK-IN">Check-In / Auto Check-In</option>
+          <option value="CHECK-OUT">Check-Out / Auto Check-Out</option>
+          <option value="LEAVE">Leave Request</option>
           <option value="SESSION">Session</option>
-          <option value="HANDOVER">Handover</option>
         </select>
       </div>
       <div class="row mt-3">
@@ -2379,34 +2202,42 @@
     let latestMaxTs = 0;
 
     const loadAlerts = async () => {
-      const [attRows, sessRows, handRows] = await Promise.all([
+      const [attRows, sessRows, leaveRows] = await Promise.all([
         fetchCollectionSafe("ba_attendance"),
         fetchCollectionSafe("ba_sessions"),
-        fetchCollectionSafe("ba_handovers")
+        fetchCollectionSafe("ba_leave_requests")
       ]);
 
       const lastSeen = getLastSeenAlertTs();
       const feed = [
-        ...attRows.map((r) => ({
-          ts: Number(r.timestamp || 0),
-          tag: String(r.action || "ATTENDANCE").toUpperCase(),
-          title: `${r.coachName || r.username || "Coach"} • ${String(r.action || "").toUpperCase()}`,
-          sub: `${r.timestamp ? new Date(r.timestamp).toLocaleString() : ""} • Dist: ${r.distanceMeters ?? "-"}m (${r.withinRadius ? "IN ZONE" : "OUTSIDE"})`,
-          active: String(r.action || "").toLowerCase() === "check-in"
-        })),
+        ...attRows.map((r) => {
+          const actUpper = String(r.action || "ATTENDANCE").toUpperCase();
+          const autoTag = (r.auto || r.autoCheckout || r.autoCheckIn) ? " (AUTO 50m)" : "";
+          const dailyTag = r.firstCheckInOfDay ? " • FIRST CHECK-IN (ATTENDANCE MARKED)" : "";
+          return {
+            ts: Number(r.timestamp || 0),
+            tag: actUpper,
+            title: `${r.coachName || r.username || "Coach"} • ${actUpper}${autoTag}${dailyTag}`,
+            sub: `${r.timestamp ? new Date(r.timestamp).toLocaleString() : ""} • Dist: ${r.distanceMeters ?? "-"}m (${r.withinRadius !== false ? "IN ZONE" : "OUTSIDE"})`,
+            active: String(r.action || "").toLowerCase() === "check-in"
+          };
+        }),
+        ...leaveRows.map((lr) => {
+          const datesText = Array.isArray(lr.dates) && lr.dates.length ? lr.dates.join(", ") : (lr.dateStr || "-");
+          return {
+            ts: Number(lr.createdAt || 0),
+            tag: "LEAVE",
+            title: `Leave Request: ${lr.coachName || lr.username || "Coach"} (${String(lr.status || "pending").toUpperCase()})`,
+            sub: `Date(s): ${datesText} • Reason: ${lr.reason || "-"}`,
+            active: String(lr.status || "pending").toLowerCase() === "pending"
+          };
+        }),
         ...sessRows.map((s) => ({
           ts: Number(s.startedAt || 0),
           tag: "SESSION",
-          title: `${s.sport || "Session"} (${String(s.status || "active").toUpperCase()})`,
-          sub: `${s.coachName || s.username || "Coach"} • ${s.startedAt ? new Date(s.startedAt).toLocaleString() : ""}`,
+          title: `${s.studentName || s.sport || "Session"} (${String(s.status || "active").toUpperCase()})`,
+          sub: `${s.coachName || s.username || "Coach"} • ${s.startedAt ? new Date(Number(s.startedAt)).toLocaleString() : ""}`,
           active: s.status === "active"
-        })),
-        ...handRows.map((h) => ({
-          ts: Number(h.createdAt || 0),
-          tag: "HANDOVER",
-          title: `Handover by ${h.coachName || h.username || "Coach"}`,
-          sub: `${h.note || ""} (${h.createdAt ? new Date(h.createdAt).toLocaleString() : ""})`,
-          active: false
         }))
       ].sort((a, b) => b.ts - a.ts);
 
@@ -2431,7 +2262,7 @@
       }
 
       feedEl.innerHTML = "";
-      filteredFeed.slice(0, 25).forEach((item) => {
+      filteredFeed.slice(0, 30).forEach((item) => {
         const isUnread = Number(item.ts || 0) > lastSeen;
         const card = document.createElement("div");
         card.className = "user-row-card";
@@ -2492,15 +2323,15 @@
   async function refreshAdminAlertBadge() {
     const badgeEl = $("adminAlertBadgeCount");
     if (!badgeEl) return;
-    const [attRows, sessRows, handRows] = await Promise.all([
+    const [attRows, sessRows, leaveRows] = await Promise.all([
       fetchCollectionSafe("ba_attendance"),
       fetchCollectionSafe("ba_sessions"),
-      fetchCollectionSafe("ba_handovers")
+      fetchCollectionSafe("ba_leave_requests")
     ]);
     const allTs = [
       ...attRows.map((r) => Number(r.timestamp || 0)),
       ...sessRows.map((s) => Number(s.startedAt || 0)),
-      ...handRows.map((h) => Number(h.createdAt || 0))
+      ...leaveRows.map((lr) => Number(lr.createdAt || 0))
     ].filter((t) => t > 0);
 
     const lastSeen = getLastSeenAlertTs();
@@ -3017,18 +2848,61 @@
     bodyEl.innerHTML = `
       <div class="module-brand-strip"><img src="./logo.jpg" alt="Academy Logo" onerror="this.style.display='none'" /><span class="muted">Born Athletes • Leave Requests</span></div>
       <div class="row"><h3>Leave &amp; Shift Requests (<code>ba_leave_requests</code>)</h3><span id="leaveCountBadge" class="pill-role">0</span></div>
-      <p class="muted mt-1">${isCoachView ? "Submit leave or day-off requests and track approval status." : "Review and approve or reject coach leave requests."}</p>
+      <p class="muted mt-1">${isCoachView ? "Select a single date, multiple dates, or a date range (and optionally tick specific days like Sun/Mon in that range)." : "Review and approve or reject coach leave requests."}</p>
       ${isCoachView ? `
         <form id="leaveRequestForm" class="mt-3">
           <div class="form-grid-2">
             <div class="field">
+              <label for="leaveModeSelect">Date Selection Mode</label>
+              <select id="leaveModeSelect">
+                <option value="range">Date Range (From – To)</option>
+                <option value="multi">Multiple Specific Dates</option>
+                <option value="single">Single Date</option>
+              </select>
+            </div>
+            <div class="field" id="leaveSingleWrap" style="display:none;">
               <label for="leaveDateInput">Leave Date</label>
-              <input id="leaveDateInput" type="date" required />
+              <input id="leaveDateInput" type="date" />
             </div>
-            <div class="field">
-              <label for="leaveReasonInput">Reason</label>
-              <input id="leaveReasonInput" type="text" placeholder="Personal / Medical / Camp" required />
+            <div class="field" id="leaveFromWrap">
+              <label for="leaveFromDateInput">From Date</label>
+              <input id="leaveFromDateInput" type="date" />
             </div>
+            <div class="field" id="leaveToWrap">
+              <label for="leaveToDateInput">To Date</label>
+              <input id="leaveToDateInput" type="date" />
+            </div>
+          </div>
+
+          <div id="leaveWeekdayFilterWrap" class="mt-2">
+            <label class="muted">Filter Specific Day(s) inside Date Range (leave unticked for all days in range, or tick only the day(s) you want):</label>
+            <div class="row mt-1" style="flex-wrap:wrap;gap:8px;">
+              <label class="checkbox-row"><input type="checkbox" class="leave-wd-cb" value="0" /><span>Sun</span></label>
+              <label class="checkbox-row"><input type="checkbox" class="leave-wd-cb" value="1" /><span>Mon</span></label>
+              <label class="checkbox-row"><input type="checkbox" class="leave-wd-cb" value="2" /><span>Tue</span></label>
+              <label class="checkbox-row"><input type="checkbox" class="leave-wd-cb" value="3" /><span>Wed</span></label>
+              <label class="checkbox-row"><input type="checkbox" class="leave-wd-cb" value="4" /><span>Thu</span></label>
+              <label class="checkbox-row"><input type="checkbox" class="leave-wd-cb" value="5" /><span>Fri</span></label>
+              <label class="checkbox-row"><input type="checkbox" class="leave-wd-cb" value="6" /><span>Sat</span></label>
+            </div>
+          </div>
+
+          <div id="leaveMultiWrap" class="mt-2" style="display:none;">
+            <div class="row">
+              <input id="leavePickMultiDateInput" type="date" style="max-width:200px;" />
+              <button id="addMultiLeaveDateBtn" type="button" class="btn btn-outline btn-sm">+ Add Date</button>
+              <button id="clearMultiLeaveDatesBtn" type="button" class="btn btn-outline btn-sm">Clear Dates</button>
+            </div>
+            <div id="selectedMultiDatesChips" class="row mt-2" style="flex-wrap:wrap;gap:6px;"></div>
+          </div>
+
+          <div id="leaveSelectedDatesPreview" class="gps-summary mt-2">
+            <strong>Selected Leave Dates:</strong> <span id="leavePreviewText">None selected</span>
+          </div>
+
+          <div class="field mt-2">
+            <label for="leaveReasonInput">Reason</label>
+            <input id="leaveReasonInput" type="text" placeholder="Personal / Medical / Camp" required />
           </div>
           <div class="row mt-3">
             <button type="submit" class="btn btn-primary btn-sm">Submit Leave Request</button>
@@ -3041,6 +2915,73 @@
 
     const statusEl = $("leaveStatusMsg");
     const listEl = $("leaveListEl");
+    let customMultiDates = [];
+
+    const fmtLocalYmd = (d) => {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
+    };
+
+    const computeSelectedDates = () => {
+      const mode = $("leaveModeSelect")?.value || "range";
+      if (mode === "single") {
+        const v = ($("leaveDateInput")?.value || "").trim();
+        return v ? [v] : [];
+      }
+      if (mode === "multi") {
+        return [...customMultiDates].sort();
+      }
+      const fromStr = ($("leaveFromDateInput")?.value || "").trim();
+      const toStr = ($("leaveToDateInput")?.value || "").trim();
+      if (!fromStr || !toStr) return [];
+      const start = new Date(`${fromStr}T00:00:00`);
+      const end = new Date(`${toStr}T00:00:00`);
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return [];
+
+      const checkedDays = Array.from(bodyEl.querySelectorAll(".leave-wd-cb:checked")).map((cb) => Number(cb.value));
+      const out = [];
+      const cur = new Date(start.getTime());
+      let safety = 0;
+      while (cur <= end && safety < 366) {
+        if (!checkedDays.length || checkedDays.includes(cur.getDay())) {
+          out.push(fmtLocalYmd(cur));
+        }
+        cur.setDate(cur.getDate() + 1);
+        safety += 1;
+      }
+      return out;
+    };
+
+    const updateLeaveDatePreview = () => {
+      const dates = computeSelectedDates();
+      const prevEl = $("leavePreviewText");
+      if (!prevEl) return;
+      prevEl.textContent = dates.length ? `${dates.length} day(s): ${dates.join(", ")}` : "None selected";
+    };
+
+    const renderMultiChips = () => {
+      const wrap = $("selectedMultiDatesChips");
+      if (!wrap) return;
+      if (!customMultiDates.length) {
+        wrap.innerHTML = `<span class="muted">No individual dates added yet.</span>`;
+        return;
+      }
+      wrap.innerHTML = "";
+      customMultiDates.sort().forEach((dt) => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "btn btn-outline btn-sm";
+        chip.textContent = `${dt} ✕`;
+        chip.addEventListener("click", () => {
+          customMultiDates = customMultiDates.filter((x) => x !== dt);
+          renderMultiChips();
+          updateLeaveDatePreview();
+        });
+        wrap.appendChild(chip);
+      });
+    };
 
     const loadLeaves = async () => {
       const rows = await fetchCollectionSafe("ba_leave_requests");
@@ -3059,6 +3000,9 @@
       listEl.innerHTML = "";
       scoped.forEach((lr) => {
         const st = String(lr.status || "pending").toLowerCase();
+        const datesDisplay = Array.isArray(lr.dates) && lr.dates.length
+          ? `${lr.dates.join(", ")} (${lr.dates.length} day${lr.dates.length > 1 ? "s" : ""})`
+          : (lr.dateStr || "-");
         const card = document.createElement("div");
         card.className = "user-row-card";
         const left = document.createElement("div");
@@ -3067,7 +3011,7 @@
             <strong>${escapeHtml(lr.coachName || lr.username || "Coach")}</strong>
             <span class="pill-role ${st === "approved" ? "pill-active" : st === "rejected" ? "pill-inactive" : ""}">${escapeHtml(st.toUpperCase())}</span>
           </div>
-          <div class="muted mt-1">Date: <strong>${escapeHtml(lr.dateStr || "-")}</strong> • Reason: ${escapeHtml(lr.reason || "-")}</div>
+          <div class="muted mt-1">Date(s): <strong>${escapeHtml(datesDisplay)}</strong> • Reason: ${escapeHtml(lr.reason || "-")}</div>
         `;
         card.appendChild(left);
 
@@ -3107,27 +3051,74 @@
     };
 
     if (isCoachView && $("leaveRequestForm")) {
+      $("leaveModeSelect")?.addEventListener("change", () => {
+        const mode = $("leaveModeSelect")?.value || "range";
+        if ($("leaveSingleWrap")) $("leaveSingleWrap").style.display = mode === "single" ? "" : "none";
+        if ($("leaveFromWrap")) $("leaveFromWrap").style.display = mode === "range" ? "" : "none";
+        if ($("leaveToWrap")) $("leaveToWrap").style.display = mode === "range" ? "" : "none";
+        if ($("leaveWeekdayFilterWrap")) $("leaveWeekdayFilterWrap").style.display = mode === "range" ? "" : "none";
+        if ($("leaveMultiWrap")) $("leaveMultiWrap").style.display = mode === "multi" ? "" : "none";
+        updateLeaveDatePreview();
+      });
+
+      $("leaveDateInput")?.addEventListener("change", updateLeaveDatePreview);
+      $("leaveFromDateInput")?.addEventListener("change", updateLeaveDatePreview);
+      $("leaveToDateInput")?.addEventListener("change", updateLeaveDatePreview);
+      bodyEl.querySelectorAll(".leave-wd-cb").forEach((cb) => cb.addEventListener("change", updateLeaveDatePreview));
+
+      $("addMultiLeaveDateBtn")?.addEventListener("click", () => {
+        const val = ($("leavePickMultiDateInput")?.value || "").trim();
+        if (val && !customMultiDates.includes(val)) {
+          customMultiDates.push(val);
+          renderMultiChips();
+          updateLeaveDatePreview();
+        }
+      });
+
+      $("clearMultiLeaveDatesBtn")?.addEventListener("click", () => {
+        customMultiDates = [];
+        renderMultiChips();
+        updateLeaveDatePreview();
+      });
+
+      renderMultiChips();
+      updateLeaveDatePreview();
+
       $("leaveRequestForm").addEventListener("submit", async (e) => {
         e.preventDefault();
-        const dateStr = ($("leaveDateInput")?.value || "").trim();
+        const selectedDates = computeSelectedDates();
         const reason = ($("leaveReasonInput")?.value || "").trim();
-        if (!dateStr || !reason) return;
+        if (!selectedDates.length) {
+          if (statusEl) statusEl.textContent = "Please select at least one valid leave date.";
+          return;
+        }
+        if (!reason) return;
         if (!db && !initFirebase()) {
           if (statusEl) statusEl.textContent = "Firebase unavailable.";
           return;
         }
         try {
+          const dateSummary = selectedDates.length === 1
+            ? selectedDates[0]
+            : `${selectedDates[0]} to ${selectedDates[selectedDates.length - 1]} (${selectedDates.length} days)`;
           await db.collection("ba_leave_requests").add({
             username: uname,
             coachName: currentUser?.name || uname,
-            dateStr,
+            dateStr: dateSummary,
+            dates: selectedDates,
             reason,
             status: "pending",
             createdAt: Date.now()
           });
-          if (statusEl) statusEl.textContent = "Leave request submitted.";
+          if (statusEl) statusEl.textContent = `Leave request submitted for ${selectedDates.length} date(s).`;
           if ($("leaveDateInput")) $("leaveDateInput").value = "";
+          if ($("leaveFromDateInput")) $("leaveFromDateInput").value = "";
+          if ($("leaveToDateInput")) $("leaveToDateInput").value = "";
           if ($("leaveReasonInput")) $("leaveReasonInput").value = "";
+          customMultiDates = [];
+          bodyEl.querySelectorAll(".leave-wd-cb").forEach((cb) => { cb.checked = false; });
+          renderMultiChips();
+          updateLeaveDatePreview();
           loadLeaves();
         } catch (_) {
           if (statusEl) statusEl.textContent = "Failed to submit leave request.";
@@ -3138,7 +3129,6 @@
     await loadLeaves();
   }
 
-
   let __coachGeofenceTimer = null;
   let __lastAutoFenceState = null;
 
@@ -3148,6 +3138,14 @@
       __coachGeofenceTimer = null;
     }
     __lastAutoFenceState = null;
+  }
+
+  function getTodayLocalDateStr(ts = Date.now()) {
+    const d = new Date(ts);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
   }
 
   async function evaluateCoach50mGeofenceOnce() {
@@ -3161,46 +3159,95 @@
 
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
-        const dist = haversineMeters(pos.coords.latitude, pos.coords.longitude, cfg.centerLat, cfg.centerLng);
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        const dist = calculateDistanceMeters(lat, lng, cfg.centerLat, cfg.centerLng);
         const insideFence = dist <= fenceRadiusMeters;
         const nextState = insideFence ? "IN" : "OUT";
-        if (__lastAutoFenceState === null) {
+        const todayStr = getTodayLocalDateStr();
+
+        const existingRows = await fetchCoachAttendanceRows(coachId);
+        const todayRows = existingRows.filter((r) => {
+          const rDate = r.dateStr || (r.timestamp ? getTodayLocalDateStr(Number(r.timestamp)) : "");
+          return rDate === todayStr;
+        });
+        const hasCheckedInToday = todayRows.some((r) => String(r.action || "").toLowerCase() === "check-in");
+        const latestToday = todayRows[0] || null;
+        const latestTodayAction = latestToday ? String(latestToday.action || "").toLowerCase() : "";
+
+        // Auto Check-Out / Auto Check-In only applies after the coach's first check-in of the day
+        if (!hasCheckedInToday) {
           __lastAutoFenceState = nextState;
           return;
         }
-        if (__lastAutoFenceState === "IN" && nextState === "OUT") {
+
+        if (!insideFence && latestTodayAction === "check-in") {
           __lastAutoFenceState = "OUT";
           const nowTs = Date.now();
-          await db.collection("ba_attendance").add({
+          const entry = {
             username: coachId,
             coachName,
             action: "check-out",
+            auto: true,
+            autoCheckout: true,
             source: "auto-geofence-50m",
-            distanceMeters: Math.round(dist),
+            lat,
+            lng,
+            distanceMeters: dist,
             radiusMeters: fenceRadiusMeters,
+            withinRadius: false,
             timestamp: nowTs,
-            dateStr: new Date(nowTs).toISOString().slice(0, 10)
-          });
+            dateStr: todayStr
+          };
+          const docRef = await db.collection("ba_attendance").add(entry);
+          recentAttendanceCache = mergeAttendanceRows([{ id: docRef.id, ...entry }], recentAttendanceCache, coachId);
           await db.collection("ba_config").doc("academy").set({
             coachCheckInStatus: {
               ...(cfg.coachCheckInStatus || {}),
-              [coachId]: { checkedIn: false, autoOut: true, outAt: nowTs, distanceMeters: Math.round(dist) }
+              [coachId]: { checkedIn: false, autoOut: true, outAt: nowTs, distanceMeters: dist }
             }
           }, { merge: true });
-        } else if (__lastAutoFenceState === "OUT" && nextState === "IN") {
+          if ($("checkInStatusMsg")) {
+            $("checkInStatusMsg").textContent = `Auto Checked-Out (${dist}m > ${fenceRadiusMeters}m). Admin notified.`;
+            await loadCoachAttendanceLogs();
+          }
+          return;
+        }
+
+        if (insideFence && latestTodayAction === "check-out") {
           __lastAutoFenceState = "IN";
           const nowTs = Date.now();
-          await db.collection("ba_attendance").add({
+          const entry = {
             username: coachId,
             coachName,
             action: "check-in",
+            auto: true,
+            autoCheckIn: true,
             source: "auto-geofence-50m",
-            distanceMeters: Math.round(dist),
+            lat,
+            lng,
+            distanceMeters: dist,
             radiusMeters: fenceRadiusMeters,
+            withinRadius: true,
             timestamp: nowTs,
-            dateStr: new Date(nowTs).toISOString().slice(0, 10)
-          });
+            dateStr: todayStr
+          };
+          const docRef = await db.collection("ba_attendance").add(entry);
+          recentAttendanceCache = mergeAttendanceRows([{ id: docRef.id, ...entry }], recentAttendanceCache, coachId);
+          await db.collection("ba_config").doc("academy").set({
+            coachCheckInStatus: {
+              ...(cfg.coachCheckInStatus || {}),
+              [coachId]: { checkedIn: true, autoIn: true, inAt: nowTs, distanceMeters: dist }
+            }
+          }, { merge: true });
+          if ($("checkInStatusMsg")) {
+            $("checkInStatusMsg").textContent = `Same-day Auto Checked-In (${dist}m ≤ ${fenceRadiusMeters}m). Admin notified.`;
+            await loadCoachAttendanceLogs();
+          }
+          return;
         }
+
+        __lastAutoFenceState = nextState;
       },
       () => {},
       { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 }
@@ -3596,7 +3643,7 @@
         <p class="muted mt-1">Account ID: <code>${escapeHtml(uname)}</code></p>
         <form id="setNewPasswordForm" class="mt-2">
           <div class="form-grid-2">
-            ${uname !== "admin.bornathletes" ? `
+            ${isCoachView ? `
               <div class="field">
                 <label for="currentPasswordInput">Current Password</label>
                 <input id="currentPasswordInput" type="password" placeholder="Enter current password" required />
@@ -3710,7 +3757,7 @@
       }
 
       try {
-        if (uname !== "admin.bornathletes") {
+        if (isCoachView) {
           const snap = await db.collection("ba_users").doc(uname).get();
           const storedPass = snap.exists ? String(snap.data()?.password || "").trim() : String(currentUser?.password || "").trim();
           if (storedPass && curPass !== storedPass) {
@@ -3896,8 +3943,6 @@
       renderSessionsModule(bodyEl, true);
     } else if (role === "coach" && iconItem.id === "coachStudents") {
       renderStudentsModule(bodyEl, true);
-    } else if (role === "coach" && iconItem.id === "coachHandover") {
-      renderCoachHandoverModule(bodyEl);
     } else if (role === "coach" && iconItem.id === "coachHistory") {
       renderHistoryModule(bodyEl, true);
     } else {
@@ -4183,6 +4228,15 @@
     if (role === "admin") {
       activeRoleView = "admin";
       stopCoachGeofenceMonitor();
+      try {
+        const curLayout = getLayout("admin");
+        const existingIds = new Set(curLayout.pages.flat().map((it) => it?.id).filter(Boolean));
+        const missingDefaults = DEFAULT_ADMIN_ICONS.filter((defIt) => !existingIds.has(defIt.id));
+        if (missingDefaults.length) {
+          curLayout.pages[0] = [...(curLayout.pages[0] || []), ...missingDefaults.map((x) => ({ ...x }))];
+          saveLayout("admin", curLayout, -1);
+        }
+      } catch (_) {}
       if ($("adminUserLabel")) $("adminUserLabel").textContent = `Signed in: ${user.username}`;
       showScreen("adminScreen");
       try { renderLauncher("admin"); } catch (_) {}
@@ -4312,8 +4366,124 @@
       });
     }
 
-    if ($("loginForm")) {
-      $("loginForm").addEventListener("submit", (e) => {
+    const loginFormEl = $("loginForm");
+    if (loginFormEl) {
+      if (!$("forgotPasswordTriggerBtn")) {
+        const fpWrap = document.createElement("div");
+        fpWrap.className = "mt-2";
+        fpWrap.innerHTML = `
+          <button id="forgotPasswordTriggerBtn" type="button" class="btn btn-outline btn-sm">Forgot Password?</button>
+          <div id="forgotPasswordBox" class="user-row-card mt-2 hidden" style="display:none;">
+            <div>
+              <strong>Reset Forgotten Password</strong>
+              <p class="muted mt-1">Enter your ID (<code>admin.&lt;name&gt;</code> or <code>coach.&lt;name&gt;</code>) and Registered Full Name to set a new password.</p>
+              <div class="form-grid-2 mt-2">
+                <div class="field">
+                  <label for="fpUserIdInput">User ID</label>
+                  <input id="fpUserIdInput" type="text" placeholder="admin.name or coach.name" />
+                </div>
+                <div class="field">
+                  <label for="fpFullNameInput">Registered Full Name</label>
+                  <input id="fpFullNameInput" type="text" placeholder="Enter your full name" />
+                </div>
+                <div class="field">
+                  <label for="fpNewPassInput">New Password</label>
+                  <input id="fpNewPassInput" type="password" placeholder="Minimum 4 characters" />
+                </div>
+                <div class="field">
+                  <label for="fpConfirmPassInput">Confirm New Password</label>
+                  <input id="fpConfirmPassInput" type="password" placeholder="Re-enter new password" />
+                </div>
+              </div>
+              <div class="row mt-2">
+                <button id="fpSubmitResetBtn" type="button" class="btn btn-primary btn-sm">Reset Password</button>
+                <button id="fpCloseBoxBtn" type="button" class="btn btn-outline btn-sm">Cancel</button>
+              </div>
+              <p id="fpStatusMsg" class="status-text mt-2"></p>
+            </div>
+          </div>
+        `;
+        loginFormEl.insertAdjacentElement("afterend", fpWrap);
+
+        $("forgotPasswordTriggerBtn")?.addEventListener("click", () => {
+          const box = $("forgotPasswordBox");
+          if (!box) return;
+          const isHidden = box.style.display === "none" || box.classList.contains("hidden");
+          box.classList.toggle("hidden", !isHidden);
+          box.style.display = isHidden ? "block" : "none";
+          if (isHidden && $("loginUsername")?.value && $("fpUserIdInput")) {
+            $("fpUserIdInput").value = $("loginUsername").value.trim().toLowerCase();
+          }
+        });
+
+        $("fpCloseBoxBtn")?.addEventListener("click", () => {
+          const box = $("forgotPasswordBox");
+          if (box) {
+            box.classList.add("hidden");
+            box.style.display = "none";
+          }
+        });
+
+        $("fpSubmitResetBtn")?.addEventListener("click", async () => {
+          const fpMsg = $("fpStatusMsg");
+          const uid = ($("fpUserIdInput")?.value || "").trim().toLowerCase();
+          const fullName = ($("fpFullNameInput")?.value || "").trim().toLowerCase();
+          const newP = ($("fpNewPassInput")?.value || "").trim();
+          const confP = ($("fpConfirmPassInput")?.value || "").trim();
+
+          if (!/^(admin|coach)\.[a-z0-9_.-]+$/i.test(uid)) {
+            if (fpMsg) fpMsg.textContent = "Enter valid ID (admin.<name> or coach.<name>).";
+            return;
+          }
+          if (!fullName) {
+            if (fpMsg) fpMsg.textContent = "Enter your registered full name to verify identity.";
+            return;
+          }
+          if (newP.length < 4) {
+            if (fpMsg) fpMsg.textContent = "New password must be at least 4 characters.";
+            return;
+          }
+          if (newP !== confP) {
+            if (fpMsg) fpMsg.textContent = "New password and confirm password do not match.";
+            return;
+          }
+          if (!db && !initFirebase()) {
+            if (fpMsg) fpMsg.textContent = "Firebase unavailable.";
+            return;
+          }
+
+          try {
+            const snap = await db.collection("ba_users").doc(uid).get();
+            if (!snap.exists) {
+              if (fpMsg) fpMsg.textContent = "Account ID not found.";
+              return;
+            }
+            const uData = snap.data() || {};
+            if (uData.active === false) {
+              if (fpMsg) fpMsg.textContent = "Account is inactive. Contact Admin.";
+              return;
+            }
+            const storedName = String(uData.name || "").trim().toLowerCase();
+            if (storedName && storedName !== fullName) {
+              if (fpMsg) fpMsg.textContent = "Full name does not match our records.";
+              return;
+            }
+
+            await db.collection("ba_users").doc(uid).set({
+              password: newP,
+              updatedAt: Date.now()
+            }, { merge: true });
+
+            if ($("loginUsername")) $("loginUsername").value = uid;
+            if ($("loginPassword")) $("loginPassword").value = "";
+            if (fpMsg) fpMsg.textContent = "Password reset successful! You can now log in with your new password.";
+          } catch (_) {
+            if (fpMsg) fpMsg.textContent = "Could not reset password.";
+          }
+        });
+      }
+
+      loginFormEl.addEventListener("submit", (e) => {
         e.preventDefault();
         handleLogin(
           $("loginUsername") ? $("loginUsername").value : "",
