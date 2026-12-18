@@ -9,6 +9,8 @@ on:
 jobs:
   build-android-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -34,10 +36,9 @@ jobs:
       - name: Prepare www and Capacitor configuration
         run: |
           mkdir -p www
-          if [ -f index.html ]; then cp index.html www/index.html; fi
-          if [ -f styles.css ]; then cp styles.css www/styles.css; fi
-          if [ -f app.js ]; then cp app.js www/app.js; fi
-          if [ -f logo.jpg ]; then cp logo.jpg www/logo.jpg; fi
+          for f in index.html styles.css app.js admin-manager.js logo.jpg; do
+            if [ -f "$f" ]; then cp "$f" "www/$f"; fi
+          done
           rm -f capacitor.config.ts
           cat << 'EOF' > package.json
           {
