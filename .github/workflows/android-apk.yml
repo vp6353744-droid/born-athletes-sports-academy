@@ -38,9 +38,7 @@ jobs:
           if [ -f styles.css ]; then cp styles.css www/styles.css; fi
           if [ -f app.js ]; then cp app.js www/app.js; fi
           if [ -f logo.jpg ]; then cp logo.jpg www/logo.jpg; fi
-
           rm -f capacitor.config.ts
-
           cat << 'EOF' > package.json
           {
             "name": "born-athletes-android-app",
@@ -58,7 +56,6 @@ jobs:
             }
           }
           EOF
-
           cat << 'EOF' > capacitor.config.json
           {
             "appId": "com.bornathletes.academy",
@@ -86,45 +83,50 @@ jobs:
         run: |
           BUILD_GRADLE="android/app/build.gradle"
           if [ -f "$BUILD_GRADLE" ]; then
-            python3 -c '
+            python3 - << 'EOF'
           import os, re
           p = "android/app/build.gradle"
-          s = open(p, encoding="utf-8").read()
+          with open(p, encoding="utf-8") as f:
+              s = f.read()
           run_num = int(os.environ.get("GITHUB_RUN_NUMBER", "1")) + 100
           s = re.sub(r"versionCode\s+\d+", f"versionCode {run_num}", s)
-          s = re.sub(r"versionName\s+"[^"]+"", "versionName "1.0.96"", s)
-          open(p, "w", encoding="utf-8").write(s)
-          '
+          s = re.sub(r'versionName\s+"[^"]+"', 'versionName "1.0.96"', s)
+          with open(p, "w", encoding="utf-8") as f:
+              f.write(s)
+          EOF
           fi
 
       - name: Ensure location permissions in AndroidManifest.xml
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ]; then
-            python3 -c '
+            python3 - << 'EOF'
           p = "android/app/src/main/AndroidManifest.xml"
-          s = open(p, encoding="utf-8").read()
+          with open(p, encoding="utf-8") as f:
+              s = f.read()
           perms = [
-              "<uses-permission android:name="android.permission.INTERNET" />",
-              "<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />",
-              "<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />"
+              '<uses-permission android:name="android.permission.INTERNET" />',
+              '<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />',
+              '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />'
           ]
           for perm in perms:
               if perm not in s:
-                  s = s.replace("<application", perm + "
-    <application", 1)
-          open(p, "w", encoding="utf-8").write(s)
-          '
+                  s = s.replace("<application", perm + "\n    <application", 1)
+          with open(p, "w", encoding="utf-8") as f:
+              f.write(s)
+          EOF
           fi
 
       - name: Sync Web assets into Android
         run: npx cap sync android
 
       - name: Restore Persistent Debug Keystore (Prevents Uninstall Requirement)
+        env:
+          ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
         run: |
           mkdir -p ~/.android
-          if [ -n "${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}" ]; then
-            echo "${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}" | base64 --decode > ~/.android/debug.keystore
+          if [ -n "$ANDROID_DEBUG_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_DEBUG_KEYSTORE_BASE64" | base64 --decode > ~/.android/debug.keystore
             echo "Restored persistent debug.keystore from GitHub Secrets."
           else
             echo "WARNING: ANDROID_DEBUG_KEYSTORE_BASE64 secret not set; generating temporary debug.keystore."
