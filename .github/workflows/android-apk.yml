@@ -44,7 +44,7 @@ jobs:
           cat << 'EOF' > package.json
           {
             "name": "born-athletes-android-app",
-            "version": "1.0.95",
+            "version": "1.0.96",
             "private": true,
             "dependencies": {
               "@capacitor/core": "^6.0.0",
@@ -82,6 +82,21 @@ jobs:
             npx --yes cap add android
           fi
 
+      - name: Auto-increment Android versionCode & set versionName
+        run: |
+          BUILD_GRADLE="android/app/build.gradle"
+          if [ -f "$BUILD_GRADLE" ]; then
+            python3 -c '
+          import os, re
+          p = "android/app/build.gradle"
+          s = open(p, encoding="utf-8").read()
+          run_num = int(os.environ.get("GITHUB_RUN_NUMBER", "1")) + 100
+          s = re.sub(r"versionCode\s+\d+", f"versionCode {run_num}", s)
+          s = re.sub(r"versionName\s+"[^"]+"", "versionName "1.0.96"", s)
+          open(p, "w", encoding="utf-8").write(s)
+          '
+          fi
+
       - name: Ensure location permissions in AndroidManifest.xml
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
@@ -90,19 +105,30 @@ jobs:
           p = "android/app/src/main/AndroidManifest.xml"
           s = open(p, encoding="utf-8").read()
           perms = [
-              "<uses-permission android:name=\"android.permission.INTERNET\" />",
-              "<uses-permission android:name=\"android.permission.ACCESS_COARSE_LOCATION\" />",
-              "<uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\" />"
+              "<uses-permission android:name="android.permission.INTERNET" />",
+              "<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />",
+              "<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />"
           ]
           for perm in perms:
               if perm not in s:
-                  s = s.replace("<application", perm + "\n    <application", 1)
+                  s = s.replace("<application", perm + "
+    <application", 1)
           open(p, "w", encoding="utf-8").write(s)
           '
           fi
 
       - name: Sync Web assets into Android
         run: npx cap sync android
+
+      - name: Restore Persistent Debug Keystore (Prevents Uninstall Requirement)
+        run: |
+          mkdir -p ~/.android
+          if [ -n "${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}" | base64 --decode > ~/.android/debug.keystore
+            echo "Restored persistent debug.keystore from GitHub Secrets."
+          else
+            echo "WARNING: ANDROID_DEBUG_KEYSTORE_BASE64 secret not set; generating temporary debug.keystore."
+          fi
 
       - name: Build Debug APK
         run: |
