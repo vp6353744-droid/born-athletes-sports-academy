@@ -1,6 +1,3 @@
-<script src="admin-manager.js"></script>
-<button type="button" onclick="window.BAAdminManager.openModal()">Manage Admins</button>
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -65,6 +62,7 @@
           <button id="adminAlertsCornerBtn" type="button" class="btn btn-outline btn-sm alert-corner-btn" title="Alerts">🔔 <span id="adminAlertBadgeCount" class="alert-count-pill">0</span></button>
           <button id="adminTrashBtn" type="button" class="btn btn-outline btn-sm">Trash Bin (<span id="adminTrashCount">0</span>)</button>
           <button id="adminEditIconsBtn" type="button" class="btn btn-outline btn-sm">Edit Icons</button>
+          <button id="adminSettingsBtn" type="button" class="btn btn-outline btn-sm" data-open-settings-btn>Settings</button>
           <button id="adminLogoutBtn" type="button" class="btn btn-danger btn-sm">Logout</button>
         </div>
       </div>
@@ -179,49 +177,66 @@
     <!-- Floating Touch Drag Ghost -->
     <div id="dragGhost" class="drag-ghost hidden"></div>
   </main>
+
+  <script src="./admin-manager.js"></script>
   <script src="./app.js"></script>
 
   <script>
     (function () {
-      function openLoginDirect() {
-        var w = document.getElementById("welcomeScreen");
-        var l = document.getElementById("loginScreen");
-        var a = document.getElementById("adminScreen");
-        var c = document.getElementById("coachScreen");
-        var f = document.getElementById("featureScreen");
-        if (w) { w.classList.add("hidden"); w.style.display = "none"; }
-        if (a) { a.classList.add("hidden"); a.style.display = "none"; }
-        if (c) { c.classList.add("hidden"); c.style.display = "none"; }
-        if (f) { f.classList.add("hidden"); f.style.display = "none"; }
-        if (l) { l.classList.remove("hidden"); l.style.display = "block"; }
-        try {
-          if (window.location.hash !== "#loginScreen") {
-            window.history.pushState({ baScreen: "loginScreen", baApp: true }, "", "#loginScreen");
-          }
-        } catch (_) {}
-      }
-      document.addEventListener("click", function (ev) {
-        var target = ev && ev.target;
-        var btn = target && target.closest ? target.closest("#goLoginBtn") : null;
-        if (btn) {
-          ev.preventDefault();
-          openLoginDirect();
-        }
-      }, true);
-    })();
-  </script>
-
-
-  <script>
-    (function () {
-      var lf = document.getElementById("loginForm");
-      if (lf) {
-        lf.addEventListener("submit", function (ev) {
-          ev.preventDefault();
+      function showScreen(id) {
+        ["welcomeScreen", "loginScreen", "adminScreen", "coachScreen", "featureScreen"].forEach(function (secId) {
+          var el = document.getElementById(secId);
+          if (!el) return;
+          var active = secId === id;
+          el.classList.toggle("hidden", !active);
+          el.style.display = active ? "" : "none";
         });
       }
-    })();
-  </script>
 
-</body>
-</html>
+      document.addEventListener("click", function (ev) {
+        var btn = ev && ev.target && ev.target.closest ? ev.target.closest("#goLoginBtn") : null;
+        if (btn) {
+          ev.preventDefault();
+          showScreen("loginScreen");
+          try {
+            if (window.location.hash !== "#loginScreen") {
+              window.history.pushState({ baScreen: "loginScreen", baApp: true }, "", "#loginScreen");
+            }
+          } catch (_) {}
+        }
+      }, true);
+
+      var backBtn = document.getElementById("backToWelcomeBtn");
+      if (backBtn) {
+        backBtn.addEventListener("click", function () {
+          showScreen("welcomeScreen");
+        });
+      }
+
+      var togglePassBtn = document.getElementById("togglePassBtn");
+      var passInput = document.getElementById("loginPassword");
+      if (togglePassBtn && passInput) {
+        togglePassBtn.addEventListener("click", function () {
+          var isPass = passInput.type === "password";
+          passInput.type = isPass ? "text" : "password";
+          togglePassBtn.textContent = isPass ? "Hide" : "Show";
+        });
+      }
+
+      var lf = document.getElementById("loginForm");
+      if (lf && window.BAAdminManager) {
+        lf.addEventListener("submit", async function (ev) {
+          ev.preventDefault();
+          var userEl = document.getElementById("loginUsername");
+          var statusEl = document.getElementById("loginStatus");
+          var u = (userEl && userEl.value) || "";
+          var p = (passInput && passInput.value) || "";
+
+          if (u.trim().toLowerCase().startsWith("coach.")) {
+            if (statusEl) statusEl.textContent = "Coach login app.js mathi handle thase.";
+            return;
+          }
+
+          var res = await window.BAAdminManager.loginAdmin(u, p);
+          if (!res.ok) {
+            
