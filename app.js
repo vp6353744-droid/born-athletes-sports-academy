@@ -4777,3 +4777,32 @@
     } catch (_) {}
   })();
 })();
+
+
+// Self-service forgot-password guard (drop-in patch)
+const fpBox = document.getElementById("forgotPasswordBox");
+if (fpBox) {
+  fpBox.classList.add("hidden");
+  fpBox.style.display = "none";
+}
+const fpSubmitBtn = document.getElementById("fpSubmitResetBtn");
+if (fpSubmitBtn) {
+  fpSubmitBtn.disabled = true;
+  fpSubmitBtn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const msg = document.getElementById("loginStatus");
+    if (msg) {
+      msg.textContent =
+        "Self-service password reset disabled chhe. Admin pase thi ID/password laine login karo ane Settings mathi potano password badlo.";
+    }
+  }, true);
+}
+document.getElementById("forgotPasswordTriggerBtn")?.addEventListener("click", (e) => {
+  e.preventDefault();
+  const msg = document.getElementById("loginStatus");
+  if (msg) {
+    msg.textContent =
+      "Self-service password reset disabled chhe. Admin pase thi ID/password laine login karo ane Settings mathi potano password badlo.";
+  }
+}, true);
