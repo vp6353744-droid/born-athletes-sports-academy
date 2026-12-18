@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = "1.0.72";
+  const APP_VERSION = "1.0.96";
   const STORAGE_SESSION_KEY = "born_athletes_session_v72";
 
 
@@ -443,7 +443,28 @@
 
     const statusEl = $("locationModuleStatus");
 
-    (async () => {
+  
+  async function autoCheckUpdateBanner() {
+    try {
+      const cfg = await fetchAcademyConfig();
+      const cloudVer = String(cfg?.latestAppVersion || "").trim();
+      if (!cloudVer || compareSemver(cloudVer, APP_VERSION) <= 0) return;
+      const apkUrl = String(cfg?.latestApkUrl || LATEST_APK_DOWNLOAD_URL).trim();
+      if (document.getElementById("globalUpdateBanner")) return;
+      const banner = document.createElement("div");
+      banner.id = "globalUpdateBanner";
+      banner.className = "gps-summary mt-2";
+      banner.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;background:#fef3c7;border:1px solid #f59e0b;color:#78350f;padding:10px 12px;border-radius:10px;";
+      banner.innerHTML = `
+        <div><strong>App Update v${escapeHtml(cloudVer)} Available!</strong><div class="muted" style="color:#92400e;">Install directly without uninstalling old app.</div></div>
+        <a href="${escapeHtml(apkUrl)}" target="_blank" rel="noopener" class="btn btn-primary btn-sm">Update Now</a>
+      `;
+      const root = document.getElementById("appRoot");
+      if (root) root.insertBefore(banner, root.firstChild);
+    } catch (_) {}
+  }
+
+  (async () => {
       const cfg = await fetchAcademyConfig();
       const box = $("currentConfigBox");
       if (cfg) {
@@ -3628,6 +3649,65 @@
     await loadAdmins();
   }
 
+
+  const GITHUB_REPO_OWNER = "Vishal040802";
+  const GITHUB_REPO_NAME = "born-athletes-sports-academy";
+  const LATEST_APK_DOWNLOAD_URL = `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases/download/latest/born-athletes-latest.apk`;
+
+  function compareSemver(v1, v2) {
+    const a = String(v1 || "0").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+    const b = String(v2 || "0").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      const x = a[i] || 0;
+      const y = b[i] || 0;
+      if (x > y) return 1;
+      if (x < y) return -1;
+    }
+    return 0;
+  }
+
+  async function checkAppUpdateFromCloud(statusEl, actionWrapEl) {
+    if (statusEl) statusEl.textContent = "Checking for latest app update...";
+    try {
+      const cfg = await fetchAcademyConfig();
+      const cloudVersion = String(cfg?.latestAppVersion || "").trim();
+      const apkUrl = String(cfg?.latestApkUrl || LATEST_APK_DOWNLOAD_URL).trim();
+      const releaseNotes = String(cfg?.releaseNotes || "").trim();
+
+      if (!cloudVersion) {
+        if (statusEl) {
+          statusEl.textContent = `Current App Version: v${APP_VERSION}. You can also download the latest APK directly below.`;
+        }
+        if (actionWrapEl) {
+          actionWrapEl.innerHTML = `<a href="${escapeHtml(apkUrl)}" target="_blank" rel="noopener" class="btn btn-primary btn-sm">Download Latest APK</a>`;
+        }
+        return;
+      }
+
+      const cmp = compareSemver(cloudVersion, APP_VERSION);
+      if (cmp > 0) {
+        if (statusEl) {
+          statusEl.textContent = `New Update Available: v${cloudVersion} (Installed: v${APP_VERSION})${releaseNotes ? " — " + releaseNotes : ""}`;
+        }
+        if (actionWrapEl) {
+          actionWrapEl.innerHTML = `<a href="${escapeHtml(apkUrl)}" target="_blank" rel="noopener" class="btn btn-primary btn-sm">Download &amp; Install v${escapeHtml(cloudVersion)}</a>`;
+        }
+      } else {
+        if (statusEl) {
+          statusEl.textContent = `Your app is up to date (v${APP_VERSION}).`;
+        }
+        if (actionWrapEl) {
+          actionWrapEl.innerHTML = `<a href="${escapeHtml(apkUrl)}" target="_blank" rel="noopener" class="btn btn-outline btn-sm">Re-download Latest APK</a>`;
+        }
+      }
+    } catch (_) {
+      if (statusEl) statusEl.textContent = `Installed: v${APP_VERSION}. Tap below to fetch latest APK.`;
+      if (actionWrapEl) {
+        actionWrapEl.innerHTML = `<a href="${escapeHtml(LATEST_APK_DOWNLOAD_URL)}" target="_blank" rel="noopener" class="btn btn-outline btn-sm">Download Latest APK</a>`;
+      }
+    }
+  }
+
   async function renderSettingsModule(bodyEl, isCoachView) {
     const uname = String(currentUser?.username || (isCoachView ? "coach" : "admin")).toLowerCase();
     const roleStr = isCoachView ? "coach" : "admin";
@@ -3637,6 +3717,34 @@
       <div class="module-brand-strip"><img src="./logo.jpg" alt="Academy Logo" onerror="this.style.display='none'" /><span class="muted">Born Athletes • Settings</span></div>
       <h3>${isCoachView ? "Coach Settings" : "Admin & Academy Settings"}</h3>
       <p class="muted mt-1">Manage your account password, launcher preferences, alerts, and ${isCoachView ? "check-in rules" : "academy geofence &amp; check-in settings"} in one place.</p>
+
+      <div class="user-row-card mt-3" style="display:block;">
+        <h4>App Update &amp; Version (v${escapeHtml(APP_VERSION)})</h4>
+        <p class="muted mt-1">Check for the latest APK update and install directly over the existing app without uninstalling.</p>
+        <div class="row mt-2">
+          <button id="checkAppUpdateBtn" type="button" class="btn btn-primary btn-sm">Check for Update</button>
+          <span id="appUpdateActionWrap"></span>
+        </div>
+        <p id="appUpdateStatusMsg" class="status-text mt-2"></p>
+        ${!isCoachView ? `
+          <form id="publishAppVersionForm" class="mt-3">
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="cloudLatestVerInput">Publish Latest Version (Admin)</label>
+                <input id="cloudLatestVerInput" type="text" placeholder="1.0.97" value="${escapeHtml(APP_VERSION)}" />
+              </div>
+              <div class="field">
+                <label for="cloudReleaseNotesInput">Update Notes (Optional)</label>
+                <input id="cloudReleaseNotesInput" type="text" placeholder="New feature / bug fix" />
+              </div>
+            </div>
+            <div class="row mt-2">
+              <button type="submit" class="btn btn-outline btn-sm">Notify All Users of New Version</button>
+            </div>
+            <p id="publishVersionStatusMsg" class="status-text mt-1"></p>
+          </form>
+        ` : ``}
+      </div>
 
       <div class="user-row-card mt-3" style="display:block;">
         <h4>1. Set New Password (<code>ba_users</code>)</h4>
@@ -3736,7 +3844,37 @@
       `}
     `;
 
-    const passMsgEl = $("passwordChangeStatusMsg");
+    $("checkAppUpdateBtn")?.addEventListener("click", () => {
+      checkAppUpdateFromCloud($("appUpdateStatusMsg"), $("appUpdateActionWrap"));
+    });
+
+    $("publishAppVersionForm")?.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const pubMsg = $("publishVersionStatusMsg");
+      const newVer = ($("cloudLatestVerInput")?.value || "").trim().replace(/^v/i, "");
+      const notes = ($("cloudReleaseNotesInput")?.value || "").trim();
+      if (!newVer) {
+        if (pubMsg) pubMsg.textContent = "Enter a valid version number (e.g. 1.0.97).";
+        return;
+      }
+      if (!db && !initFirebase()) {
+        if (pubMsg) pubMsg.textContent = "Firebase unavailable.";
+        return;
+      }
+      try {
+        await db.collection("ba_config").doc("academy").set({
+          latestAppVersion: newVer,
+          latestApkUrl: LATEST_APK_DOWNLOAD_URL,
+          releaseNotes: notes,
+          versionPublishedAt: Date.now()
+        }, { merge: true });
+        if (pubMsg) pubMsg.textContent = `Published v${newVer}! Coaches & Admins can now update directly from Settings.`;
+      } catch (_) {
+        if (pubMsg) pubMsg.textContent = "Failed to publish version.";
+      }
+    });
+
+        const passMsgEl = $("passwordChangeStatusMsg");
     $("setNewPasswordForm")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const curPass = ($("currentPasswordInput")?.value || "").trim();
@@ -4626,6 +4764,7 @@
     if (!initFirebase()) return;
     await ensureDefaultAdmin();
     await ensureDefaultConfig();
+    autoCheckUpdateBanner();
 
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_SESSION_KEY) || "null");
