@@ -5178,3 +5178,139 @@ document.getElementById("forgotPasswordTriggerBtn")?.addEventListener("click", (
       "Self-service password reset disabled chhe. Admin pase thi ID/password laine login karo ane Settings mathi potano password badlo.";
   }
 }, true);
+
+// =========================================================================
+// Three.js Hero (60-30-10 Sports Geometry) + ScrollTrigger Reveal System
+// Gracefully falls back when offline or WebGL is unavailable.
+// =========================================================================
+(function () {
+  function initBornAthletesHero3D() {
+    const canvas = document.getElementById("welcomeHeroCanvas");
+    if (!canvas || !window.THREE) return;
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    let renderer;
+    try {
+      renderer = new window.THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+    } catch (_) {
+      return;
+    }
+
+    const parent = canvas.parentElement;
+    const width = (parent && parent.clientWidth) || 340;
+    const height = (parent && parent.clientHeight) || 224;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(width, height, false);
+
+    const scene = new window.THREE.Scene();
+    const camera = new window.THREE.PerspectiveCamera(42, width / height, 0.1, 100);
+    camera.position.z = 5.2;
+
+    const ambient = new window.THREE.AmbientLight(0xffffff, 0.72);
+    scene.add(ambient);
+    const keyLight = new window.THREE.DirectionalLight(0x0d9488, 0.9);
+    keyLight.position.set(4, 3, 5);
+    scene.add(keyLight);
+
+    // Subtle 10% accent torus ring + floating secondary icosahedron
+    const ringGeo = new window.THREE.TorusGeometry(1.18, 0.08, 16, 48);
+    const ringMat = new window.THREE.MeshStandardMaterial({
+      color: 0x0f766e,
+      roughness: 0.32,
+      metalness: 0.25,
+      transparent: true,
+      opacity: 0.58
+    });
+    const ring = new window.THREE.Mesh(ringGeo, ringMat);
+    ring.position.set(1.65, 0.08, -0.5);
+    scene.add(ring);
+
+    const orbGeo = new window.THREE.IcosahedronGeometry(0.42, 1);
+    const orbMat = new window.THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.4,
+      metalness: 0.35,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.28
+    });
+    const orb = new window.THREE.Mesh(orbGeo, orbMat);
+    orb.position.set(1.65, 0.08, -0.4);
+    scene.add(orb);
+
+    const dotGeo = new window.THREE.SphereGeometry(0.11, 16, 16);
+    const dotMat = new window.THREE.MeshStandardMaterial({ color: 0x0d9488, roughness: 0.2 });
+    const dot = new window.THREE.Mesh(dotGeo, dotMat);
+    scene.add(dot);
+
+    let rafId = 0;
+    const animate = (t) => {
+      const sec = t * 0.001;
+      ring.rotation.x = sec * 0.32 + 0.5;
+      ring.rotation.y = sec * 0.24;
+      orb.rotation.y = -sec * 0.45;
+      orb.rotation.x = sec * 0.2;
+      dot.position.set(1.65 + Math.cos(sec * 0.9) * 1.18, 0.08 + Math.sin(sec * 0.9) * 0.72, -0.2);
+      renderer.render(scene, camera);
+      rafId = requestAnimationFrame(animate);
+    };
+    rafId = requestAnimationFrame(animate);
+
+    const handleResize = () => {
+      if (!parent) return;
+      const w = parent.clientWidth || width;
+      const h = parent.clientHeight || height;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+    };
+    window.addEventListener("resize", handleResize);
+    window.addEventListener("beforeunload", () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", handleResize);
+      renderer.dispose();
+    });
+  }
+
+  function initScrollTriggerReveals() {
+    if (!("IntersectionObserver" in window)) return;
+    const selector = ".user-row-card, .stat-card, .feature-box, .gps-summary, .leave-notif-banner";
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add("is-visible");
+            observer.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.08, rootMargin: "0px 0px -16px 0px" }
+    );
+
+    const scan = (root) => {
+      (root || document).querySelectorAll(selector).forEach((el) => {
+        if (!el.classList.contains("scroll-reveal")) {
+          el.classList.add("scroll-reveal");
+          observer.observe(el);
+        }
+      });
+    };
+
+    scan(document);
+    if ("MutationObserver" in window) {
+      const mo = new MutationObserver(() => scan(document));
+      mo.observe(document.body, { childList: true, subtree: true });
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => {
+      initBornAthletesHero3D();
+      initScrollTriggerReveals();
+    });
+  } else {
+    initBornAthletesHero3D();
+    initScrollTriggerReveals();
+  }
+  window.addEventListener("load", initBornAthletesHero3D, { once: true });
+})();
