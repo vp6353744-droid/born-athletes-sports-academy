@@ -2868,7 +2868,10 @@
     const uname = String(currentUser?.username || "").toLowerCase();
     bodyEl.innerHTML = `
       <div class="module-brand-strip"><img src="./logo.jpg" alt="Academy Logo" onerror="this.style.display='none'" /><span class="muted">Born Athletes • Leave Requests</span></div>
-      <div class="row"><h3>Leave &amp; Shift Requests (<code>ba_leave_requests</code>)</h3><span id="leaveCountBadge" class="pill-role">0</span></div>
+      <div class="row-between" style="flex-wrap:wrap;gap:8px;">
+        <div class="row"><h3>Leave &amp; Shift Requests (<code>ba_leave_requests</code>)</h3><span id="leaveCountBadge" class="pill-role">0</span></div>
+        <button id="enableLeaveNotifBtn" type="button" class="btn btn-outline btn-sm">🔔 Enable Notifications</button>
+      </div>
       <p class="muted mt-1">${isCoachView ? "Select a single date, multiple dates, or a date range (and optionally tick specific days like Sun/Mon in that range)." : "Review and approve or reject coach leave requests."}</p>
       ${isCoachView ? `
         <form id="leaveRequestForm" class="mt-3">
@@ -2918,7 +2921,15 @@
           </div>
 
           <div id="leaveSelectedDatesPreview" class="gps-summary mt-2">
-            <strong>Selected Leave Dates:</strong> <span id="leavePreviewText">None selected</span>
+            <div class="row-between" style="flex-wrap:wrap;gap:6px;">
+              <div><strong>Selected Leave Dates:</strong> <span id="leavePreviewText">None selected</span></div>
+              <div class="row" id="leaveRangeQuickBtns" style="gap:6px;">
+                <button id="leaveIncludeAllRangeBtn" type="button" class="btn btn-outline btn-sm">Select All</button>
+                <button id="leaveClearExcludedBtn" type="button" class="btn btn-outline btn-sm hidden">Reset Skipped</button>
+              </div>
+            </div>
+            <p class="muted mt-1" id="leaveChipHint" style="font-size:12px;">Tap any date chip below to skip/unselect a day you will attend.</p>
+            <div id="leaveRangeDateChips" class="leave-date-chips-wrap"></div>
           </div>
 
           <div class="field mt-2">
@@ -2937,6 +2948,7 @@
     const statusEl = $("leaveStatusMsg");
     const listEl = $("leaveListEl");
     let customMultiDates = [];
+    let excludedRangeDates = new Set();
 
     const fmtLocalYmd = (d) => {
       const y = d.getFullYear();
@@ -2945,15 +2957,7 @@
       return `${y}-${m}-${day}`;
     };
 
-    const computeSelectedDates = () => {
-      const mode = $("leaveModeSelect")?.value || "range";
-      if (mode === "single") {
-        const v = ($("leaveDateInput")?.value || "").trim();
-        return v ? [v] : [];
-      }
-      if (mode === "multi") {
-        return [...customMultiDates].sort();
-      }
+    const computeRangeBaseDates = () => {
       const fromStr = ($("leaveFromDateInput")?.value || "").trim();
       const toStr = ($("leaveToDateInput")?.value || "").trim();
       if (!fromStr || !toStr) return [];
@@ -2975,11 +2979,65 @@
       return out;
     };
 
+    const computeSelectedDates = () => {
+      const mode = $("leaveModeSelect")?.value || "range";
+      if (mode === "single") {
+        const v = ($("leaveDateInput")?.value || "").trim();
+        return v ? [v] : [];
+      }
+      if (mode === "multi") {
+        return [...customMultiDates].sort();
+      }
+      return computeRangeBaseDates().filter((dt) => !excludedRangeDates.has(dt));
+    };
+
+    const dayLabelShort = (ymd) => {
+      const d = new Date(`${ymd}T00:00:00`);
+      if (Number.isNaN(d.getTime())) return ymd;
+      const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+      return `${ymd} (${days[d.getDay()]})`;
+    };
+
     const updateLeaveDatePreview = () => {
+      const mode = $("leaveModeSelect")?.value || "range";
+      const baseRange = mode === "range" ? computeRangeBaseDates() : [];
       const dates = computeSelectedDates();
       const prevEl = $("leavePreviewText");
-      if (!prevEl) return;
-      prevEl.textContent = dates.length ? `${dates.length} day(s): ${dates.join(", ")}` : "None selected";
+      const chipsWrap = $("leaveRangeDateChips");
+      const hintEl = $("leaveChipHint");
+      const quickBtns = $("leaveRangeQuickBtns");
+      const clearExcBtn = $("leaveClearExcludedBtn");
+
+      if (prevEl) {
+        prevEl.textContent = dates.length ? `${dates.length} day(s): ${dates.join(", ")}` : "None selected";
+      }
+
+      if (quickBtns) quickBtns.style.display = mode === "range" && baseRange.length ? "flex" : "none";
+      if (clearExcBtn) clearExcBtn.classList.toggle("hidden", excludedRangeDates.size === 0);
+      if (hintEl) hintEl.style.display = mode === "range" && baseRange.length ? "" : "none";
+
+      if (chipsWrap) {
+        chipsWrap.innerHTML = "";
+        if (mode === "range" && baseRange.length) {
+          baseRange.forEach((dt) => {
+            const isExcluded = excludedRangeDates.has(dt);
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = `leave-date-chip${isExcluded ? " excluded" : ""}`;
+            chip.textContent = isExcluded ? `${dayLabelShort(dt)} +` : `${dayLabelShort(dt)} ✓`;
+            chip.title = isExcluded ? "Tap to include this date in leave" : "Tap to skip/unselect (attending this day)";
+            chip.addEventListener("click", () => {
+              if (excludedRangeDates.has(dt)) {
+                excludedRangeDates.delete(dt);
+              } else {
+                excludedRangeDates.add(dt);
+              }
+              updateLeaveDatePreview();
+            });
+            chipsWrap.appendChild(chip);
+          });
+        }
+      }
     };
 
     const renderMultiChips = () => {
@@ -3102,6 +3160,16 @@
         updateLeaveDatePreview();
       });
 
+      $("leaveIncludeAllRangeBtn")?.addEventListener("click", () => {
+        excludedRangeDates.clear();
+        updateLeaveDatePreview();
+      });
+
+      $("leaveClearExcludedBtn")?.addEventListener("click", () => {
+        excludedRangeDates.clear();
+        updateLeaveDatePreview();
+      });
+
       renderMultiChips();
       updateLeaveDatePreview();
 
@@ -3137,12 +3205,39 @@
           if ($("leaveToDateInput")) $("leaveToDateInput").value = "";
           if ($("leaveReasonInput")) $("leaveReasonInput").value = "";
           customMultiDates = [];
+          excludedRangeDates.clear();
           bodyEl.querySelectorAll(".leave-wd-cb").forEach((cb) => { cb.checked = false; });
           renderMultiChips();
           updateLeaveDatePreview();
           loadLeaves();
         } catch (_) {
           if (statusEl) statusEl.textContent = "Failed to submit leave request.";
+        }
+      });
+    }
+
+    const notifBtn = $("enableLeaveNotifBtn");
+    if (notifBtn) {
+      const syncNotifBtn = () => {
+        if (!("Notification" in window)) {
+          notifBtn.textContent = "🔔 In-App Alerts On";
+          notifBtn.disabled = true;
+        } else if (Notification.permission === "granted") {
+          notifBtn.textContent = "🔔 Notifications On";
+          notifBtn.disabled = true;
+        } else if (Notification.permission === "denied") {
+          notifBtn.textContent = "🔕 Notifications Blocked";
+          notifBtn.disabled = true;
+        } else {
+          notifBtn.textContent = "🔔 Enable Notifications";
+          notifBtn.disabled = false;
+        }
+      };
+      syncNotifBtn();
+      notifBtn.addEventListener("click", async () => {
+        if ("Notification" in window && Notification.permission === "default") {
+          try { await Notification.requestPermission(); } catch (_) {}
+          syncNotifBtn();
         }
       });
     }
@@ -4360,6 +4455,147 @@
     setPage(role, activePageIdx);
   }
 
+
+  const STORAGE_SAVED_CREDS_KEY = "ba_saved_login_creds";
+  const STORAGE_COACH_LEAVE_SEEN_KEY = "ba_coach_leave_review_seen_";
+  let leaveNotifUnsub = null;
+  let lastKnownPendingLeaveCount = 0;
+
+  function loadSavedLoginCreds() {
+    try {
+      const raw = localStorage.getItem(STORAGE_SAVED_CREDS_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.username && parsed.password) return parsed;
+    } catch (_) {}
+    return null;
+  }
+
+  function saveLoginCreds(username, password, shouldSave) {
+    try {
+      if (shouldSave && username && password) {
+        localStorage.setItem(STORAGE_SAVED_CREDS_KEY, JSON.stringify({ username, password }));
+      } else {
+        localStorage.removeItem(STORAGE_SAVED_CREDS_KEY);
+      }
+    } catch (_) {}
+  }
+
+  function applySavedCredsToForm() {
+    const saved = loadSavedLoginCreds();
+    const uEl = $("loginUsername");
+    const pEl = $("loginPassword");
+    const cbEl = $("savePasswordCheck");
+    if (saved) {
+      if (uEl) uEl.value = saved.username;
+      if (pEl) pEl.value = saved.password;
+      if (cbEl) cbEl.checked = true;
+    }
+  }
+
+  function fireLeaveDeviceNotification(title, body) {
+    try {
+      if ("Notification" in window && Notification.permission === "granted") {
+        new Notification(title, { body, icon: "./logo.jpg" });
+      }
+    } catch (_) {}
+  }
+
+  function stopLeaveNotificationMonitor() {
+    if (typeof leaveNotifUnsub === "function") {
+      try { leaveNotifUnsub(); } catch (_) {}
+      leaveNotifUnsub = null;
+    }
+  }
+
+  function startLeaveNotificationMonitor(role, username) {
+    stopLeaveNotificationMonitor();
+    if (!db && !initFirebase()) return;
+    const normUser = String(username || "").toLowerCase();
+    const adminBanner = $("adminLeaveNotifBanner");
+    const coachBanner = $("coachLeaveNotifBanner");
+    if (adminBanner) adminBanner.classList.add("hidden");
+    if (coachBanner) coachBanner.classList.add("hidden");
+
+    try {
+      leaveNotifUnsub = db.collection("ba_leave_requests").onSnapshot((snap) => {
+        const docs = snap.docs.map((d) => ({ id: d.id, ...(d.data() || {}) }));
+        if (role === "admin") {
+          const pending = docs.filter((r) => String(r.status || "pending").toLowerCase() === "pending");
+          if (pending.length > lastKnownPendingLeaveCount && lastKnownPendingLeaveCount >= 0) {
+            const newest = pending.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0))[0];
+            if (newest) {
+              fireLeaveDeviceNotification(
+                "New Leave Request",
+                `${newest.coachName || newest.username}: ${newest.dateStr || ""}`
+              );
+            }
+          }
+          lastKnownPendingLeaveCount = pending.length;
+          if (adminBanner) {
+            if (pending.length > 0) {
+              adminBanner.className = "leave-notif-banner mt-3";
+              adminBanner.innerHTML = `
+                <div><strong>🔔 ${pending.length} Pending Leave Request${pending.length > 1 ? "s" : ""}</strong><div class="muted" style="font-size:12px;">Tap View to approve or reject.</div></div>
+                <div class="leave-notif-actions">
+                  <button type="button" id="adminOpenLeaveFromBannerBtn" class="btn btn-primary btn-sm">View Requests</button>
+                </div>
+              `;
+              adminBanner.classList.remove("hidden");
+              const openBtn = adminBanner.querySelector("#adminOpenLeaveFromBannerBtn");
+              if (openBtn) {
+                openBtn.onclick = () => {
+                  const iconItem = DEFAULT_ADMIN_ICONS.find((i) => i.id === "adminLeave") || { id: "adminLeave", label: "Leave Requests", emoji: "📝" };
+                  openFeaturePreview("admin", iconItem);
+                };
+              }
+            } else {
+              adminBanner.classList.add("hidden");
+            }
+          }
+          try { refreshAdminAlertBadge(); } catch (_) {}
+      try { startLeaveNotificationMonitor("admin", user.username); } catch (_) {}
+        } else {
+          const seenKey = STORAGE_COACH_LEAVE_SEEN_KEY + normUser;
+          const seenTs = Number(localStorage.getItem(seenKey) || "0");
+          const reviewed = docs
+            .filter((r) =>
+              String(r.username || "").toLowerCase() === normUser &&
+              ["approved", "rejected"].includes(String(r.status || "").toLowerCase()) &&
+              Number(r.reviewedAt || 0) > seenTs
+            )
+            .sort((a, b) => Number(b.reviewedAt || 0) - Number(a.reviewedAt || 0));
+
+          if (reviewed.length && coachBanner) {
+            const latest = reviewed[0];
+            const st = String(latest.status || "").toLowerCase();
+            coachBanner.className = `leave-notif-banner ${st === "approved" ? "notif-approved" : "notif-rejected"} mt-3`;
+            coachBanner.innerHTML = `
+              <div><strong>${st === "approved" ? "✅" : "❌"} Leave Request ${st.toUpperCase()}</strong><div style="font-size:12px;">${escapeHtml(latest.dateStr || "")}</div></div>
+              <div class="leave-notif-actions">
+                <button type="button" id="coachDismissLeaveBannerBtn" class="btn btn-outline btn-sm">Dismiss</button>
+              </div>
+            `;
+            coachBanner.classList.remove("hidden");
+            fireLeaveDeviceNotification(
+              `Leave Request ${st.toUpperCase()}`,
+              `${latest.dateStr || ""}`
+            );
+            const disBtn = coachBanner.querySelector("#coachDismissLeaveBannerBtn");
+            if (disBtn) {
+              disBtn.onclick = () => {
+                try { localStorage.setItem(seenKey, String(Number(latest.reviewedAt || Date.now()))); } catch (_) {}
+                coachBanner.classList.add("hidden");
+              };
+            }
+          } else if (coachBanner) {
+            coachBanner.classList.add("hidden");
+          }
+        }
+      });
+    } catch (_) {}
+  }
+
   function enterRoleScreen(user) {
     currentUser = user;
     const role = String(user?.role || "").toLowerCase() === "admin" ? "admin" : "coach";
@@ -4385,6 +4621,7 @@
       showScreen("coachScreen");
       try { renderLauncher("coach"); } catch (_) {}
       try { startCoachGeofenceMonitor(); } catch (_) {}
+      try { startLeaveNotificationMonitor("coach", user.username); } catch (_) {}
     }
   }
 
@@ -4430,6 +4667,7 @@
         } else {
           localStorage.removeItem(STORAGE_SESSION_KEY);
         }
+        saveLoginCreds(userData.username, password, !!($("savePasswordCheck") ? $("savePasswordCheck").checked : true));
         if (statusEl) statusEl.textContent = "";
         enterRoleScreen(userData);
         return;
@@ -4456,6 +4694,7 @@
       } else {
         localStorage.removeItem(STORAGE_SESSION_KEY);
       }
+      saveLoginCreds(userData.username, password, !!($("savePasswordCheck") ? $("savePasswordCheck").checked : true));
 
       if (statusEl) statusEl.textContent = "";
       enterRoleScreen(userData);
@@ -4470,8 +4709,14 @@
     editMode = { admin: false, coach: false };
     recentAttendanceCache = [];
     stopCoachGeofenceMonitor();
+    stopLeaveNotificationMonitor();
     localStorage.removeItem(STORAGE_SESSION_KEY);
-    if ($("loginPassword")) $("loginPassword").value = "";
+    const savedCreds = loadSavedLoginCreds();
+    if (savedCreds) {
+      applySavedCredsToForm();
+    } else if ($("loginPassword")) {
+      $("loginPassword").value = "";
+    }
     if ($("loginStatus")) $("loginStatus").textContent = "";
     showScreen("loginScreen");
   }
@@ -4484,6 +4729,7 @@
     if ($("goLoginBtn")) {
       $("goLoginBtn").addEventListener("click", () => {
         if ($("loginStatus")) $("loginStatus").textContent = "";
+        applySavedCredsToForm();
         showScreen("loginScreen");
       });
     }

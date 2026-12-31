@@ -464,4 +464,127 @@
     modal.onclick = (e) => {
       if (e.target === modal) closeSettingsModal();
     };
-    modal.querySelectorAll("[dat
+    modal.querySelectorAll("[data-tab]").forEach((btn) => {
+      btn.onclick = () => {
+        openSettingsModal(btn.getAttribute("data-tab") || "general");
+      };
+    });
+
+    const saveGeneralBtn = modal.querySelector("#ba-save-general");
+    if (saveGeneralBtn) {
+      saveGeneralBtn.onclick = () => {
+        const next = loadSettings();
+        next.language = modal.querySelector("#ba-set-lang")?.value || "en";
+        next.theme = modal.querySelector("#ba-set-theme")?.value || "light";
+        next.compactMode = !!modal.querySelector("#ba-set-compact")?.checked;
+        saveSettings(next);
+        setMsg("General settings saved.");
+      };
+    }
+
+    const saveNotifBtn = modal.querySelector("#ba-save-notif");
+    if (saveNotifBtn) {
+      saveNotifBtn.onclick = () => {
+        const next = loadSettings();
+        next.notifications = {
+          attendance: !!modal.querySelector("#ba-notif-att")?.checked,
+          announcements: !!modal.querySelector("#ba-notif-ann")?.checked,
+          buildAlerts: !!modal.querySelector("#ba-notif-bld")?.checked
+        };
+        saveSettings(next);
+        setMsg("Notification settings saved.");
+      };
+    }
+
+    const saveSecurityBtn = modal.querySelector("#ba-save-security");
+    if (saveSecurityBtn) {
+      saveSecurityBtn.onclick = () => {
+        const next = loadSettings();
+        const hrs = Number(modal.querySelector("#ba-set-timeout")?.value || 24);
+        next.sessionTimeoutHours = Math.max(1, Math.min(168, hrs));
+        saveSettings(next);
+        setMsg("Security settings saved.");
+      };
+    }
+
+    const changePassBtn = modal.querySelector("#ba-change-pass-btn");
+    if (changePassBtn) {
+      changePassBtn.onclick = async () => {
+        const cur = modal.querySelector("#ba-cur-pass")?.value || "";
+        const nxt = modal.querySelector("#ba-new-pass")?.value || "";
+        const res = await changeOwnPassword(cur, nxt);
+        setMsg(res.ok ? "Password updated successfully." : (res.error || "Could not update password."), !res.ok);
+      };
+    }
+
+    const logoutBtn = modal.querySelector("#ba-logout-btn");
+    if (logoutBtn) {
+      logoutBtn.onclick = () => {
+        logoutAdmin();
+        closeSettingsModal();
+      };
+    }
+
+    const addAdminBtn = modal.querySelector("#ba-add-admin-btn");
+    if (addAdminBtn) {
+      addAdminBtn.onclick = async () => {
+        const u = modal.querySelector("#ba-new-admin-user")?.value || "";
+        const p = modal.querySelector("#ba-new-admin-pass")?.value || "";
+        const res = await addAdmin(u, p);
+        if (res.ok) {
+          openSettingsModal("admins");
+        } else {
+          setMsg(res.error || "Could not add admin.", true);
+        }
+      };
+    }
+
+    modal.querySelectorAll("[data-remove-admin]").forEach((btn) => {
+      btn.onclick = () => {
+        const u = btn.getAttribute("data-remove-admin");
+        const res = removeAdmin(u);
+        if (res.ok) {
+          openSettingsModal("admins");
+        } else {
+          setMsg(res.error || "Could not remove admin.", true);
+        }
+      };
+    });
+
+    const exportBtn = modal.querySelector("#ba-export-json");
+    if (exportBtn) {
+      exportBtn.onclick = () => {
+        exportAllLocalData();
+        setMsg("Local backup exported.");
+      };
+    }
+
+    const resetBtn = modal.querySelector("#ba-reset-settings");
+    if (resetBtn) {
+      resetBtn.onclick = () => {
+        resetSettingsOnly();
+        openSettingsModal("data");
+      };
+    }
+  }
+
+  window.BAAdminManager = {
+    loadSettings,
+    saveSettings,
+    applyTheme,
+    loadAdmins,
+    getSession,
+    getCurrentUser,
+    isAuthenticatedAdmin,
+    loginAdmin,
+    logoutAdmin,
+    changeOwnPassword,
+    addAdmin,
+    removeAdmin,
+    exportAllLocalData,
+    resetSettingsOnly,
+    syncUI,
+    openSettingsModal,
+    closeSettingsModal
+  };
+})();
