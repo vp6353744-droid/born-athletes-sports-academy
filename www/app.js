@@ -40,10 +40,6 @@
     { id: "coachCheckIn", label: "Check-In / Out", emoji: "📍", color: "#0f766e" },
     { id: "coachSessions", label: "My Sessions", emoji: "⏱️", color: "#2563eb" },
     { id: "coachStudents", label: "My Students", emoji: "🎓", color: "#7c3aed" },
-    { id: "coachStudentPickupDrop", label: "Pickup & Drop", emoji: "🕒", color: "#0891b2" },
-    { id: "coachEquipment", label: "Equipment", emoji: "🏀", color: "#ea580c" },
-    { id: "coachEvents", label: "Schedule", emoji: "📅", color: "#4f46e5" },
-    { id: "coachLeave", label: "Leave Request", emoji: "📝", color: "#be123c" },
     { id: "coachHistory", label: "My History", emoji: "🗂️", color: "#334155" },
     { id: "coachSettings", label: "Settings", emoji: "⚙️", color: "#1e293b" }
   ];
@@ -266,7 +262,8 @@
           iconSize: ["compact", "medium", "large"].includes(parsed.iconSize) ? parsed.iconSize : "medium",
           pages: parsed.pages.map((p) => (Array.isArray(p) ? p : []))
         };
-        layout.pages = layout.pages.map((p) => p.filter((it) => it && it.id !== "adminAlerts" && it.id !== "coachHandover"));
+        const removedIds = new Set(["adminAlerts", "coachHandover", "coachStudentPickupDrop", "coachEquipment", "coachEvents", "coachLeave"]);
+        layout.pages = layout.pages.map((p) => p.filter((it) => it && !removedIds.has(it.id)));
         return pruneEmptyPages(layout);
       }
     } catch (_) {}
