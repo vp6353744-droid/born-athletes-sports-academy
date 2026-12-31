@@ -1487,8 +1487,23 @@
         return;
       }
 
-      // Determine each coach's latest attendance action for today
-      const latestActionByCoach = {};
+      const fmtTime = (ts) => {
+        if (!ts) return "-";
+        const d = new Date(Number(ts));
+        if (Number.isNaN(d.getTime())) return "-";
+        return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: true });
+      };
+
+      const fmtDur = (ms) => {
+        const totalMin = Math.max(0, Math.floor(Number(ms || 0) / 60000));
+        const hrs = Math.floor(totalMin / 60);
+        const mins = totalMin % 60;
+        if (hrs > 0) return `${hrs}h ${mins}m`;
+        return `${mins}m`;
+      };
+
+      // Group today's attendance chronologically per coach
+      const todayLogsByCoach = {};
       attRows
         .filter((r) => {
           const rDate = r.dateStr || (r.timestamp ? getTodayLocalDateStr(Number(r.timestamp)) : "");
@@ -1497,37 +1512,127 @@
         .sort((a, b) => Number(a.timestamp || 0) - Number(b.timestamp || 0))
         .forEach((r) => {
           const cid = String(r.username || r.coachId || "").toLowerCase();
-          if (cid) latestActionByCoach[cid] = String(r.action || "").toLowerCase();
+          if (!cid) return;
+          if (!todayLogsByCoach[cid]) todayLogsByCoach[cid] = [];
+          todayLogsByCoach[cid].push(r);
         });
 
-      const freeList = [];
-      const waiting10mList = [];
-      const notCheckedInList = [];
-      coaches.forEach((c) => {
+      let countFree = 0;
+      let countInSession = 0;
+      let countOut = 0;
+      let countNotIn = 0;
+
+      const cardsHtml = coaches.map((c) => {
         const cid = String(c.username || c.id || "").toLowerCase();
         const label = c.name || cid;
-        const isCheckedInToday = latestActionByCoach[cid] === "check-in";
+        const logs = todayLogsByCoach[cid] || [];
+        const firstInLog = logs.find((r) => String(r.action || "").toLowerCase() === "check-in");
+        const latestLog = logs.length ? logs[logs.length - 1] : null;
+        const latestAction = latestLog ? String(latestLog.action || "").toLowerCase() : "";
+        const isCheckedInToday = latestAction === "check-in";
 
-        if (!isCoachFreeAfter10mBuffer(cid, allSessions, nowMs)) {
+        // Build out -> return pairs (away trips) for today
+        const awayTrips = [];
+        let pendingOutTs = null;
+        logs.forEach((r) => {
+          const act = String(r.action || "").toLowerCase();
+          const ts = Number(r.timestamp || 0);
+          if (act === "check-out") {
+            pendingOutTs = ts;
+          } else if (act === "check-in" && pendingOutTs) {
+            awayTrips.push({ outAt: pendingOutTs, backAt: ts, durMs: Math.max(0, ts - pendingOutTs) });
+            pendingOutTs = null;
+          }
+        });
+
+        // Sessions for this coach
+        const coachSessions = allSessions.filter((sess) => {
+          const scid = String(sess.assignedCoach || sess.username || "").toLowerCase();
+          return scid === cid;
+        });
+        const activeSession = coachSessions.find((sess) => String(sess.status || "").toLowerCase() === "active");
+        const isFreeAfterBuffer = isCoachFreeAfter10mBuffer(cid, allSessions, nowMs);
+
+        // Compute free-since timestamp (after latest session+10m buffer OR today's latest check-in)
+        let lastSessionFreeAt = 0;
+        coachSessions.forEach((sess) => {
+          const st = String(sess.status || "").toLowerCase();
+          if (st === "completed" || st === "transferred") {
+            const baseEnd = Number(sess.endedAt || sess.updatedAt || sess.startedAt || 0);
+            if (baseEnd) lastSessionFreeAt = Math.max(lastSessionFreeAt, baseEnd + POST_SESSION_BUFFER_MS);
+          }
+        });
+
+        let statusBadge = "";
+        let primaryLine = "";
+        if (activeSession) {
+          countInSession += 1;
+          statusBadge = `<span class="pill-role" style="background:rgba(37,99,235,0.14);color:#1d4ed8;">IN SESSION</span>`;
+          const startedAt = Number(activeSession.startedAt || 0);
+          const plannedEnd = Number(activeSession.plannedEndAt || (startedAt ? startedAt + 65 * 60 * 1000 : 0));
+          const remMs = Math.max(0, plannedEnd - nowMs);
+          primaryLine = `With <strong>${escapeHtml(activeSession.studentName || activeSession.studentId || "Student")}</strong> • Started ${fmtTime(startedAt)} • ${formatRemaining(remMs)} left`;
+        } else if (!isFreeAfterBuffer) {
+          countInSession += 1;
           const waitMs = getBufferRemainingMs(cid, allSessions, nowMs);
-          waiting10mList.push(`${label} (${cid}) — ${formatRemaining(waitMs)} until Free`);
+          statusBadge = `<span class="pill-role" style="background:rgba(217,119,6,0.16);color:#b45309;">10M HOLD</span>`;
+          primaryLine = `Buffer cooldown • Free in <strong>${formatRemaining(waitMs)}</strong>`;
         } else if (isCheckedInToday) {
-          freeList.push(`${label} (${cid})`);
+          countFree += 1;
+          const freeSinceTs = Math.max(
+            Number(firstInLog?.timestamp || 0),
+            Number(latestLog?.timestamp || 0),
+            lastSessionFreeAt > nowMs ? 0 : lastSessionFreeAt
+          );
+          const freeFor = freeSinceTs ? fmtDur(nowMs - freeSinceTs) : "-";
+          statusBadge = `<span class="pill-role pill-active">FREE</span>`;
+          primaryLine = `Free since <strong>${fmtTime(freeSinceTs)}</strong> (${freeFor} free)`;
+        } else if (latestAction === "check-out") {
+          countOut += 1;
+          const outAt = Number(latestLog?.timestamp || 0);
+          statusBadge = `<span class="pill-role pill-inactive">AWAY / OUT</span>`;
+          primaryLine = `Out since <strong>${fmtTime(outAt)}</strong> (${fmtDur(nowMs - outAt)} away)`;
         } else {
-          const statusNote = latestActionByCoach[cid] === "check-out" ? "Checked-Out" : "Not Checked-In";
-          notCheckedInList.push(`${label} (${statusNote})`);
+          countNotIn += 1;
+          statusBadge = `<span class="pill-role">NOT IN YET</span>`;
+          primaryLine = `Has not checked in today`;
         }
-      });
+
+        const arrivalLine = firstInLog
+          ? `Arrival: <strong>${fmtTime(firstInLog.timestamp)}</strong>`
+          : `Arrival: -`;
+
+        let tripsHtml = "";
+        if (awayTrips.length) {
+          const tripStrs = awayTrips.slice(-3).map(
+            (t) => `Out ${fmtTime(t.outAt)} → Back ${fmtTime(t.backAt)} (<strong>${fmtDur(t.durMs)}</strong>)`
+          );
+          tripsHtml = `<div class="muted mt-1" style="font-size:var(--fs-xs);">Breaks/Away: ${tripStrs.join(" • ")}</div>`;
+        } else if (pendingOutTs && latestAction === "check-out") {
+          tripsHtml = `<div class="muted mt-1" style="font-size:var(--fs-xs);">Currently outside since ${fmtTime(pendingOutTs)}</div>`;
+        }
+
+        return `
+          <div class="user-row-card" style="display:block;">
+            <div class="row-between">
+              <div><strong>${escapeHtml(label)}</strong> <span class="muted" style="font-size:var(--fs-xs);">(${escapeHtml(cid)})</span></div>
+              ${statusBadge}
+            </div>
+            <div class="mt-1" style="font-size:var(--fs-sm);">${primaryLine}</div>
+            <div class="muted mt-1" style="font-size:var(--fs-xs);">${arrivalLine}</div>
+            ${tripsHtml}
+          </div>
+        `;
+      }).join("");
 
       freePanelEl.innerHTML = `
-        <div class="user-row-card">
-          <div>
-            <strong>Coach Availability (Checked-In Today • 65m + 10m buffer)</strong>
-            <div class="muted mt-1"><strong>Free Now (Checked-In):</strong> ${freeList.length ? escapeHtml(freeList.join(", ")) : "None right now"}</div>
-            <div class="muted mt-1"><strong>In Session / 10m Hold:</strong> ${waiting10mList.length ? escapeHtml(waiting10mList.join(" • ")) : "None"}</div>
-            <div class="muted mt-1"><strong>Unavailable Today:</strong> ${notCheckedInList.length ? escapeHtml(notCheckedInList.join(", ")) : "None"}</div>
-          </div>
+        <div class="stat-grid mt-2">
+          <div class="stat-card"><div class="muted">Free Now</div><div class="stat-value">${countFree}</div></div>
+          <div class="stat-card"><div class="muted">In Session</div><div class="stat-value" style="color:#1d4ed8;">${countInSession}</div></div>
+          <div class="stat-card"><div class="muted">Away / Out</div><div class="stat-value" style="color:#b91c1c;">${countOut}</div></div>
+          <div class="stat-card"><div class="muted">Not In Yet</div><div class="stat-value" style="color:#475569;">${countNotIn}</div></div>
         </div>
+        <div class="user-list mt-2">${cardsHtml}</div>
       `;
     };
 
