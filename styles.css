@@ -539,3 +539,64 @@ h3 {
   border-radius: 50%;
   object-fit: cover;
 }
+
+/* Leave Notifications & Interactive Date Chips */
+.leave-notif-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid #fecdd3;
+  background: #fff1f2;
+  color: #881337;
+  font-size: 13px;
+}
+
+.leave-notif-banner.notif-approved {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+  color: #065f46;
+}
+
+.leave-notif-banner.notif-rejected {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.leave-notif-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.leave-date-chips-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.leave-date-chip {
+  padding: 6px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid #0f766e;
+  background: #ccfbf1;
+  color: #115e59;
+  cursor: pointer;
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+.leave-date-chip.excluded {
+  border-color: #cbd5e1;
+  background: #f1f5f9;
+  color: #64748b;
+  text-decoration: line-through;
+  opacity: 0.78;
+}
