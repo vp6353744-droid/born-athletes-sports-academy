@@ -720,3 +720,156 @@ h3 {
   text-decoration: line-through;
   opacity: 0.75;
 }
+
+/* ==========================================================================
+   60-30-10 Rule Tokens + Three.js Hero + ScrollTrigger + Micro-Interactions
+   60% Dominant: clean soft neutral surface (--color-dominant)
+   30% Secondary: slate ink & structured borders (--color-secondary)
+   10% Accent: academy teal reserved for actions & key metrics (--color-accent)
+   ========================================================================== */
+:root {
+  --color-dominant: #f1f5f7;
+  --color-secondary: #1e293b;
+  --color-accent: #0f766e;
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Three.js Hero Container (graceful ambient fallback if WebGL/CDN unavailable) */
+.hero-card {
+  padding: var(--sp-2);
+  overflow: hidden;
+}
+
+.hero-3d-wrap {
+  position: relative;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  min-height: 224px;
+  display: flex;
+  align-items: center;
+  background:
+    radial-gradient(280px 200px at 85% 20%, rgba(15, 118, 110, 0.22) 0%, transparent 72%),
+    radial-gradient(260px 200px at 15% 85%, rgba(14, 165, 233, 0.16) 0%, transparent 72%),
+    rgba(255, 255, 255, 0.62);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-inset);
+}
+
+#welcomeHeroCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  opacity: 0.9;
+}
+
+.hero-3d-content {
+  position: relative;
+  z-index: 2;
+  padding: var(--sp-3);
+  width: 100%;
+}
+
+/* ScrollTrigger Reveal System (native IntersectionObserver) */
+.scroll-reveal {
+  opacity: 0;
+  transform: translateY(16px);
+  transition: opacity 0.48s var(--ease-spring), transform 0.48s var(--ease-spring);
+  will-change: opacity, transform;
+}
+
+.scroll-reveal.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Micro-Interactions: tactile spring lift, press & active glow */
+.btn,
+.leave-date-chip,
+.app-circle-icon,
+.user-row-card,
+.stat-card {
+  transition:
+    transform 0.2s var(--ease-spring),
+    box-shadow 0.22s var(--ease-spring),
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    opacity 0.2s ease;
+}
+
+.btn:hover:not(:disabled),
+.btn-micro:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 22px rgba(15, 118, 110, 0.26);
+}
+
+.btn-outline:hover:not(:disabled) {
+  border-color: rgba(15, 118, 110, 0.4);
+  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.08);
+}
+
+.btn:active:not(:disabled),
+.app-circle-icon:active,
+.leave-date-chip:active {
+  transform: scale(0.95);
+}
+
+.app-circle-icon:hover {
+  transform: translateY(-3px) scale(1.04);
+  box-shadow: 0 14px 28px rgba(15, 23, 42, 0.22), inset 0 2px 3px rgba(255, 255, 255, 0.42);
+}
+
+.stat-card:hover,
+.user-row-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(15, 118, 110, 0.26);
+  box-shadow: 0 12px 26px rgba(15, 23, 42, 0.09), var(--shadow-inset);
+}
+
+/* Modal pop-in micro-interaction */
+.modal-backdrop:not(.hidden) .modal-card {
+  animation: modalPopIn 0.24s var(--ease-spring);
+}
+
+@keyframes modalPopIn {
+  from { opacity: 0; transform: translateY(12px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Screen fade micro-interaction */
+section.card:not(.hidden) {
+  animation: screenFadeIn 0.28s var(--ease-spring);
+}
+
+@keyframes screenFadeIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Subtle pulse on active FREE / alert badge */
+.alert-count-pill {
+  animation: softPulse 2.4s ease-in-out infinite;
+}
+
+@keyframes softPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.08); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scroll-reveal,
+  .btn,
+  .app-circle-icon,
+  .stat-card,
+  .user-row-card,
+  .alert-count-pill,
+  section.card:not(.hidden),
+  .modal-backdrop:not(.hidden) .modal-card {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+}
