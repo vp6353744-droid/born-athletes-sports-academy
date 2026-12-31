@@ -1474,34 +1474,58 @@
 
     const renderFreeCoachesAvailability = async (allSessions) => {
       if (!freePanelEl) return;
-      const users = await fetchCollectionSafe("ba_users");
-      const coaches = users.filter((u) => String(u.role || "").toLowerCase() === "coach");
+      const [users, attRows] = await Promise.all([
+        fetchCollectionSafe("ba_users"),
+        fetchCollectionSafe("ba_attendance")
+      ]);
+      const coaches = users.filter((u) => String(u.role || "").toLowerCase() === "coach" && u.active !== false);
       const nowMs = Date.now();
+      const todayStr = getTodayLocalDateStr();
 
       if (!coaches.length) {
         freePanelEl.innerHTML = `<p class="muted">No coaches found.</p>`;
         return;
       }
 
+      // Determine each coach's latest attendance action for today
+      const latestActionByCoach = {};
+      attRows
+        .filter((r) => {
+          const rDate = r.dateStr || (r.timestamp ? getTodayLocalDateStr(Number(r.timestamp)) : "");
+          return rDate === todayStr;
+        })
+        .sort((a, b) => Number(a.timestamp || 0) - Number(b.timestamp || 0))
+        .forEach((r) => {
+          const cid = String(r.username || r.coachId || "").toLowerCase();
+          if (cid) latestActionByCoach[cid] = String(r.action || "").toLowerCase();
+        });
+
       const freeList = [];
       const waiting10mList = [];
+      const notCheckedInList = [];
       coaches.forEach((c) => {
         const cid = String(c.username || c.id || "").toLowerCase();
         const label = c.name || cid;
-        if (isCoachFreeAfter10mBuffer(cid, allSessions, nowMs)) {
-          freeList.push(`${label} (${cid})`);
-        } else {
+        const isCheckedInToday = latestActionByCoach[cid] === "check-in";
+
+        if (!isCoachFreeAfter10mBuffer(cid, allSessions, nowMs)) {
           const waitMs = getBufferRemainingMs(cid, allSessions, nowMs);
           waiting10mList.push(`${label} (${cid}) — ${formatRemaining(waitMs)} until Free`);
+        } else if (isCheckedInToday) {
+          freeList.push(`${label} (${cid})`);
+        } else {
+          const statusNote = latestActionByCoach[cid] === "check-out" ? "Checked-Out" : "Not Checked-In";
+          notCheckedInList.push(`${label} (${statusNote})`);
         }
       });
 
       freePanelEl.innerHTML = `
         <div class="user-row-card">
           <div>
-            <strong>Free Coaches (Eligible only after 65m + 10m buffer)</strong>
-            <div class="muted mt-1"><strong>Free Now:</strong> ${freeList.length ? escapeHtml(freeList.join(", ")) : "None right now"}</div>
+            <strong>Coach Availability (Checked-In Today • 65m + 10m buffer)</strong>
+            <div class="muted mt-1"><strong>Free Now (Checked-In):</strong> ${freeList.length ? escapeHtml(freeList.join(", ")) : "None right now"}</div>
             <div class="muted mt-1"><strong>In Session / 10m Hold:</strong> ${waiting10mList.length ? escapeHtml(waiting10mList.join(" • ")) : "None"}</div>
+            <div class="muted mt-1"><strong>Unavailable Today:</strong> ${notCheckedInList.length ? escapeHtml(notCheckedInList.join(", ")) : "None"}</div>
           </div>
         </div>
       `;
